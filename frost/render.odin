@@ -197,8 +197,10 @@ void main() {
 		vec4 fill = vec4(c.rgb * c.a, c.a);
 		if (v_border > 0.0) {
 			float inner = clamp(0.5 - (d + v_border), 0.0, 1.0);
+			// The border is composited over the fill, so a translucent
+			// border tints whatever the box is filled with.
 			vec4 bc = vec4(v_bcolor.rgb * v_bcolor.a, v_bcolor.a);
-			fill = mix(bc, fill, inner);
+			fill = mix(bc + fill * (1.0 - bc.a), fill, inner);
 		}
 		o = fill * cov;
 	} else if (v_kind == 1u) {

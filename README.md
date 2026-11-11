@@ -52,8 +52,8 @@ bin/hello
 ```
 
 `glass/` and `drawjoy/` are symlinks to `../034-glass/glass` and
-`../042-drawjoy/drawjoy`, the same way jed uses them. Nothing in either repo
-was changed.
+`../042-drawjoy/drawjoy`, the same way jed uses them. drawjoy is unchanged;
+glass gained the features listed under "What frost needed from glass".
 
 ## What's in it
 
@@ -99,14 +99,26 @@ one buffer upload and usually **one draw call**. Shapes are anti-aliased
 analytically, so they look the same at 1x and 2x and need no MSAA. It knows
 nothing about widgets; it is written to be moved into drawjoy as-is.
 
-**Text** (`font.odin`). stb_truetype rasterizes glyphs on demand into a
-2048² atlas, per physical pixel size, at a third of a pixel horizontal
-precision, with GPOS/kern kerning. macOS uses SF Pro (the system font) and
-SF Mono; heavier weights are synthesized because stb only renders a variable
-font's default instance. Fallback fonts (symbols, CJK) load the first time a
-glyph is missing. Blending is in sRGB space like a browser, so colors match
-their hex codes, with a luminance-dependent coverage curve so light-on-dark
-text does not look thin.
+**Text** (`font.odin`, `font_darwin.odin`). Glyphs are rasterized on demand
+into a 2048² atlas, per physical pixel size, at a third of a pixel horizontal
+precision. On macOS Core Text supplies the glyphs and metrics, so text is the
+real system font: true Medium/Semibold/Bold, the optical size and tracking
+Apple designed for each point size (headings get the Display cut), kerning,
+and SF Mono at its regular weight. frost keeps its own layout and caches;
+Core Text is asked once per glyph and once per letter pair, and the widths
+match `CTLine` exactly. Elsewhere stb_truetype draws the system font and
+heavier weights are synthesized. Fallback fonts (symbols, CJK) load the first
+time a glyph is missing. Blending is in sRGB space like a browser, so colors
+match their hex codes, with a luminance-dependent coverage curve so
+light-on-dark text does not look thin.
+
+**Look** (`theme.odin`, `draw.odin`). A theme is one struct of colors and
+metrics. Borders are translucent and one physical pixel wide at any scale
+(a 1 unit border or rule is a hairline), so they sit quietly on any surface.
+Depth comes from `draw_elevation`: a tight contact shadow plus a wide ambient
+one. Filled buttons get a top-lit gradient and an inner rim light; inputs are
+flat wells with an accent halo on focus; selection in lists is a neutral wash
+with the accent kept for the icon.
 
 **Layout is single pass, with no frame of lag.** Widgets are placed as they
 are declared. Things only known at the end of a container (its height, where
@@ -137,10 +149,10 @@ Apple Silicon, 6K display at 2x scale, optimized builds, CPU time for a whole fr
 
 | App | Frame time (avg) | Primitives | Draw calls |
 |---|---|---|---|
-| gallery | 0.19 ms | 790–1380 | 1–2 |
-| chat (330 messages) | 0.28 ms | 1350 | 1 |
-| dashboard (10k orders) | 0.25 ms | 4950 | 1–2 |
-| editor (1.5k-line file) | 0.20–0.28 ms | 900–1240 | 1 |
+| gallery | 0.23 ms | 800–1380 | 1–2 |
+| chat (330 messages) | 0.33 ms | 1340 | 1 |
+| dashboard (10k orders) | 0.35 ms | 4900 | 1–2 |
+| editor (670-line file) | 0.28 ms | 950–1240 | 1 |
 
 That is well under 1% of a 120 Hz frame budget, so input-to-photon latency is
 whatever glass and the display add. The first frame after an idle period is
@@ -207,8 +219,11 @@ the API inside `draw_custom` for mixing raw drawjoy drawing into the UI.
 ## Known gaps
 
 - macOS is the only platform exercised. The Windows/Linux paths compile in
-  principle (fonts, stubs) but have not been run; clipboard there is
-  in-process only.
+  principle (fonts, stubs) but have not been run. They draw text with
+  stb_truetype, so weights there are synthesized and there is no optical
+  sizing.
+- The first frame that shows new text costs 5–15 ms while glyphs and letter
+  pairs are cached; after that frames are back under half a millisecond.
 - No IME, no right-to-left or complex script shaping, no emoji (stb has no
   color glyphs).
 - Text edit undo is shared by whichever field is focused; the code editor

@@ -250,10 +250,12 @@ field_frame :: proc(r: Rect, id: ID, res: Interaction, radius: f32) {
 	t := &ctx.theme
 	hv := anim(id, 0, 1 if res.hovered else 0, 26)
 	fo := anim(id, 1, 1 if res.focused else 0, 26)
-	if fo > 0.01 do draw_box(inset(r, -3), {}, radius + 3, 3, alpha(t.accent, 0.28 * fo))
-	if !t.dark do draw_shadow(r, radius, 2, {0, 0, 0, 10}, {0, 1})
-	border := mix(mix(t.border_strong, t.text_faint, hv * 0.5), t.accent, fo)
+	// A well, not a key: flat, with the shadow of its top edge falling
+	// inside. Focus swaps the edge for the accent and adds a soft halo.
+	if fo > 0.01 do draw_box(inset(r, -3), {}, radius + 3, 3, alpha(t.accent, 0.22 * fo))
+	border := mix(mix(t.border_strong, t.text_faint, hv * 0.6), t.accent, fo)
 	draw_box(r, t.field, radius, 1, border)
+	if !t.dark do draw_box({r.x + radius * 0.5, r.y + 1 / ctx.scale, r.w - radius, 1}, {0, 0, 8, 10})
 }
 
 // A single-line text input. Returns .Changed when the text was edited and
@@ -323,7 +325,7 @@ text_box :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, icon := 
 	anchor^ = clamp(anchor^, 0, len(s))
 
 	field_frame(r, id, res, t.radius)
-	if icon != .None do draw_icon(icon, {r.x + 9, r.y + (r.h - 16) / 2, 16, 16}, t.text_faint, 2)
+	if icon != .None do draw_icon(icon, {r.x + 8, r.y + (r.h - 15) / 2, 15, 15}, t.text_faint, 1.9)
 
 	cx := text_x_of(shown, style, to_shown(s, caret^, password))
 	tw := measure_text(shown, style)

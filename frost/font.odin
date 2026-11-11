@@ -36,6 +36,20 @@ Text_Style :: struct {
 	ascii_glyph: [128]i32,
 	ascii_adv:   [128]f32, // in em
 	kern:        []i16,    // lazily filled 96x96 ASCII kerning, KERN_UNKNOWN until asked
+	native:      bool,     // drawn by the OS text engine (see font_darwin.odin), no stb data
+	font:        Font,
+	weight:      Weight,
+}
+
+// A native face at one size. The OS picks the optical size and tracking for
+// the point size, so advances are per size rather than per em.
+@(private) Sized :: struct {
+	handle: rawptr,       // OS font object at the logical size
+	attrs:  rawptr,
+	scale:  f32,          // physical pixels per point
+	adv:    [128]f32,     // px, -1 until asked
+	kern:   []i16,        // 96x96 pair adjustment in 1/64 px, KERN_UNKNOWN until asked
+	wide:   map[rune]f32, // advances of non-ASCII runes
 }
 
 @(private) KERN_UNKNOWN :: max(i16)
@@ -55,6 +69,7 @@ Text_Style :: struct {
 	fallbacks:  [dynamic]int, // face index per FALLBACK_PATHS entry loaded so far, -1 if missing
 	glyphs:     map[u64]Glyph,
 	runes:      map[u64]u64,       // (face, rune) -> (face, glyph) after fallback
+	sized:      map[u64]^Sized,
 	atlas:      u32,
 	shelf:      [3]i32,            // x, y, height of the current row
 	scratch:    [dynamic]u8,
@@ -118,6 +133,18 @@ load_face :: proc(paths: []string, index: i32 = 0) -> int {
 
 @(private)
 fonts_init :: proc() {
+	gl.GenTextures(1, &F.atlas)
+	atlas_reset()
+	when NATIVE_TEXT {
+		for font in Font do for weight in Weight {
+			f := new(Face)
+			f.native, f.font, f.weight = true, font, weight
+			native_face_init(f)
+			append(&F.faces, f)
+			F.family[font][weight] = len(F.faces) - 1
+		}
+		return
+	}
 	sans := load_face(SANS_PATHS)
 	assert(sans >= 0, "frost: no UI font found")
 	mono := load_face(MONO_PATHS)
@@ -134,9 +161,46 @@ fonts_init :: proc() {
 		F.embolden[.Sans][.Semibold] = 0
 		F.embolden[.Sans][.Bold] = 0.02
 	}
+}
 
-	gl.GenTextures(1, &F.atlas)
-	atlas_reset()
+@(private)
+sized_for :: proc(face: int, size_px: f32) -> ^Sized {
+	key := u64(face) | u64(size_px * 4) << 8 | u64(transmute(u32)ctx.scale) << 32
+	if sz, ok := F.sized[key]; ok do return sz
+	f := F.faces[face]
+	sz := new(Sized)
+	sz.scale = ctx.scale
+	native_sized_init(sz, f.font, f.weight, size_px / ctx.scale)
+	for &a in sz.adv do a = -1
+	sz.kern = make([]i16, 96*96)
+	// A monospace face has no pairs to ask about, and code is full of them.
+	for &k in sz.kern do k = KERN_UNKNOWN if f.font != .Mono else 0
+	F.sized[key] = sz
+	return sz
+}
+
+@(private)
+native_adv :: proc(sz: ^Sized, r: rune) -> f32 {
+	if r < 128 {
+		a := &sz.adv[r]
+		if a^ < 0 do a^ = native_width(sz, {r})
+		return a^
+	}
+	if a, ok := sz.wide[r]; ok do return a
+	a := native_width(sz, {r})
+	sz.wide[r] = a
+	return a
+}
+
+// What the OS adds between a and b on top of their own advances: kerning.
+@(private)
+native_kern :: #force_inline proc(sz: ^Sized, a, b: rune) -> f32 {
+	if a < 32 || a >= 128 || b < 32 || b >= 128 do return 0
+	k := &sz.kern[(a-32)*96 + (b-32)]
+	if k^ == KERN_UNKNOWN {
+		k^ = i16(math.round((native_width(sz, {a, b}) - native_adv(sz, a) - native_adv(sz, b)) * 64))
+	}
+	return f32(k^) / 64
 }
 
 @(private)
@@ -164,7 +228,7 @@ resolve_rune :: #force_inline proc(face: int, r: rune) -> (int, i32) {
 	}
 	key := u64(face) << 32 | u64(u32(r))
 	if v, ok := F.runes[key]; ok do return int(v >> 32), i32(u32(v))
-	rf, rg := face, ttf.FindGlyphIndex(&F.faces[face].info, r)
+	rf, rg := face, native_glyph(F.faces[face], r) if F.faces[face].native else ttf.FindGlyphIndex(&F.faces[face].info, r)
 	// Fallback fonts are big (Arial Unicode is 23 MB) and most text never
 	// needs them, so each one loads only when the ones before it lack a glyph.
 	paths := FALLBACK_PATHS
@@ -202,7 +266,7 @@ kerning :: #force_inline proc(face: int, a, b: rune, ga, gb: i32) -> f32 {
 }
 
 @(private)
-get_glyph :: proc(face: int, g: i32, size_px: f32, embolden_px: f32, sub: int) -> (Glyph, bool) {
+get_glyph :: proc(face: int, g: i32, size_px: f32, embolden_px: f32, sub: int, sz: ^Sized = nil) -> (Glyph, bool) {
 	weight_q := u64(math.round(embolden_px * 8))
 	key := u64(g) | u64(face) << 24 | u64(sub) << 32 | weight_q << 36 | u64(size_px * 4) << 44
 	if gl, ok := F.glyphs[key]; ok do return gl, gl.w > 0
@@ -211,20 +275,32 @@ get_glyph :: proc(face: int, g: i32, size_px: f32, embolden_px: f32, sub: int) -
 	scale := size_px * f.em
 	shift := f32(sub) / SUBPIXEL
 	x0, y0, x1, y1: i32
-	ttf.GetGlyphBitmapBoxSubpixel(&f.info, g, scale, scale, shift, 0, &x0, &y0, &x1, &y1)
-	extra := i32(math.ceil(embolden_px))
-	w, h := x1 - x0 + extra, y1 - y0
-	glyph := Glyph{xoff = i16(x0), yoff = i16(y0)}
-	if w <= 0 || h <= 0 || ttf.IsGlyphEmpty(&f.info, g) {
-		F.glyphs[key] = glyph
-		return glyph, false
+	w, h: i32
+	glyph: Glyph
+	buf: []u8
+	if f.native {
+		w, h, x0, y0 = native_raster(sz, g, shift, &F.scratch)
+		glyph = Glyph{xoff = i16(x0), yoff = i16(y0)}
+		if w <= 0 || h <= 0 {
+			F.glyphs[key] = glyph
+			return glyph, false
+		}
+		buf = F.scratch[:]
+	} else {
+		ttf.GetGlyphBitmapBoxSubpixel(&f.info, g, scale, scale, shift, 0, &x0, &y0, &x1, &y1)
+		extra := i32(math.ceil(embolden_px))
+		w, h = x1 - x0 + extra, y1 - y0
+		glyph = Glyph{xoff = i16(x0), yoff = i16(y0)}
+		if w <= 0 || h <= 0 || ttf.IsGlyphEmpty(&f.info, g) {
+			F.glyphs[key] = glyph
+			return glyph, false
+		}
+		resize(&F.scratch, int(w * h))
+		buf = F.scratch[:]
+		for &b in buf do b = 0
+		ttf.MakeGlyphBitmapSubpixel(&f.info, raw_data(buf), w - extra, h, w, scale, scale, shift, 0, g)
 	}
-
-	resize(&F.scratch, int(w * h))
-	buf := F.scratch[:]
-	for &b in buf do b = 0
-	ttf.MakeGlyphBitmapSubpixel(&f.info, raw_data(buf), w - extra, h, w, scale, scale, shift, 0, g)
-	if embolden_px > 0 {
+	if embolden_px > 0 && !f.native {
 		whole := int(embolden_px)
 		frac := embolden_px - f32(whole)
 		for y in 0..<int(h) {
@@ -278,14 +354,17 @@ Text_Iter :: struct {
 	prev:     rune,
 	prev_g:   i32,
 	prev_f:   int,
+	sz:       ^Sized, // set when face0 is native
 }
 
 @(private)
 text_iter :: proc(text: string, st: Text_Style) -> Text_Iter {
 	size_px := style_px(st)
+	face0 := F.family[st.font][st.weight]
 	return Text_Iter{
-		text = text, face0 = F.family[st.font][st.weight], size_px = size_px,
+		text = text, face0 = face0, size_px = size_px,
 		emb_px = F.embolden[st.font][st.weight] * size_px, prev = -1, prev_f = -1,
+		sz = sized_for(face0, size_px) if F.faces[face0].native else nil,
 	}
 }
 
@@ -311,10 +390,15 @@ text_next :: #force_inline proc(it: ^Text_Iter) -> (r: rune, idx: int, x: f32, a
 		return r, idx, x, adv, face, 0, true
 	}
 	face, g = resolve_rune(it.face0, r)
-	if it.prev >= 0 && it.prev_f == face {
-		it.x += kerning(face, it.prev, r, it.prev_g, g) * it.size_px
+	if it.sz != nil && face == it.face0 {
+		if it.prev >= 0 && it.prev_f == face do it.x += native_kern(it.sz, it.prev, r)
+		adv = native_adv(it.sz, r)
+	} else {
+		if it.prev >= 0 && it.prev_f == face {
+			it.x += kerning(face, it.prev, r, it.prev_g, g) * it.size_px
+		}
+		adv = glyph_advance(face, r, g) * it.size_px + (it.emb_px if it.sz == nil else 0)
 	}
-	adv = glyph_advance(face, r, g) * it.size_px + it.emb_px
 	x = it.x
 	it.x += adv
 	it.prev, it.prev_g, it.prev_f = r, g, face
@@ -354,7 +438,8 @@ draw_text_raw :: proc(pos: [2]f32, h: f32, text: string, st: Text_Style, color: 
 		if px > clip[2] do break
 		ix := math.floor(px)
 		sub := int((px - ix) * SUBPIXEL)
-		gl, has := get_glyph(face, g, it.size_px, it.emb_px, sub)
+		native := it.sz != nil && face == it.face0
+		gl, has := get_glyph(face, g, it.size_px, 0 if it.sz != nil else it.emb_px, sub, it.sz if native else nil)
 		if !has do continue
 		gx := ix + f32(gl.xoff)
 		gy := baseline + f32(gl.yoff)

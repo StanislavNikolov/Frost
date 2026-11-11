@@ -401,6 +401,8 @@ gather_input :: proc() -> (changed: bool) {
 	ctx.window_focused = w.focused
 
 	ctx.mouse_prev = ctx.mouse
+	// A scripted run must not be steered by the real mouse passing over the window.
+	if ctx.script.active && ctx.script.moved do w.pointer.pos = ctx.script.mouse * s
 	ctx.mouse = w.pointer.pos / s
 	if ctx.mouse != ctx.mouse_prev do changed = true
 
@@ -1298,6 +1300,8 @@ remaining :: proc() -> Rect {
 	wait:   int,
 	shot:   string,
 	held:   bool,
+	moved:  bool,     // the script owns the pointer from its first move on
+	mouse:  [2]f32,
 }
 
 @(private)
@@ -1338,6 +1342,7 @@ script_before_frame :: proc() {
 			p := [2]f32{num(parts[1]), num(parts[2])}
 			ctx.window.pointer.pos = p * ctx.scale
 			ctx.mouse = p
+			ctx.script.moved, ctx.script.mouse = true, p
 			// re-resolve hover for the new position
 			ctx.hot = 0
 			ctx.hot_layer = .Base

@@ -106,7 +106,7 @@ line_chart :: proc(series: []Chart_Series, x_labels: []string = nil, h: f32 = 22
 
 	for v := ylo; v <= yhi + step * 0.5; v += step {
 		y := math.round(to_y(v, ylo, yhi, plot))
-		draw_rect({plot.x, y, plot.w, 1}, t.divider if t.dark else t.border)
+		draw_rect({plot.x, y, plot.w, 1}, t.divider)
 		draw_text_in({r.x, y - 9, lw, 18}, fmt_y(v), small, t.text_faint, .End)
 	}
 	dx := plot.w / f32(n - 1)
@@ -133,7 +133,7 @@ line_chart :: proc(series: []Chart_Series, x_labels: []string = nil, h: f32 = 22
 		for v, i in s.values do pts[i] = {plot.x + f32(i) * dx, to_y(v, ylo, yhi, plot)}
 		line := smooth_points(pts, 8) if smooth else pts
 		if area && si == 0 do draw_area(line, plot.y + plot.h, col)
-		draw_polyline(line, 2, col)
+		draw_polyline(line, 1.75, col)
 	}
 	pop_clip()
 
@@ -160,8 +160,8 @@ line_chart :: proc(series: []Chart_Series, x_labels: []string = nil, h: f32 = 22
 		ty := clamp(mouse_pos().y - th / 2, plot.y, plot.y + plot.h - th)
 		tr := offset_rect({math.round(tx), math.round(ty), w, th}, ctx.mouse_bias)
 		ctx.opacity = ha
-		draw_shadow({tr.x, tr.y + 4, tr.w, tr.h}, 8, 16, alpha(t.shadow, 1 if t.dark else 1.6))
-		draw_box(tr, t.raised, 8, 1, t.border_strong if t.dark else t.border)
+		draw_elevation(tr, 8, 2)
+		draw_box(tr, t.raised, 8, 1, t.border_strong)
 		draw_text({tr.x + 10, tr.y + 6}, title, bst, t.text)
 		for s, si in series {
 			col := s.color if s.color.a > 0 else t.series[si % len(t.series)]
@@ -189,7 +189,7 @@ bar_chart :: proc(values: []f32, labels: []string = nil, color: Color = {}, h: f
 	plot := Rect{r.x + lw + 10, r.y + 6, r.w - lw - 12, r.h - 6 - (22 if labels != nil else 4)}
 	for v: f32 = 0; v <= yhi + step * 0.5; v += step {
 		y := math.round(plot.y + plot.h - v / yhi * plot.h)
-		draw_rect({plot.x, y, plot.w, 1}, t.divider if t.dark else t.border)
+		draw_rect({plot.x, y, plot.w, 1}, t.divider)
 		draw_text_in({r.x, y - 9, lw, 18}, short_num(v), small, t.text_faint, .End)
 	}
 	slot := plot.w / f32(n)
@@ -232,7 +232,7 @@ draw_sparkline :: proc(r: Rect, values: []f32, color: Color = {}, area := true) 
 	}
 	line := smooth_points(pts, 6)
 	if area do draw_area(line, r.y + r.h, col)
-	draw_polyline(line, 1.75, col)
+	draw_polyline(line, 1.5, col)
 }
 
 // A ring chart. Hovering a segment shows its share.
@@ -250,7 +250,7 @@ donut :: proc(values: []f32, names: []string = nil, colors: []Color = nil, size:
 	md := math.sqrt(m.x * m.x + m.y * m.y)
 	ma := math.atan2(m.y, m.x) + math.PI / 2
 	if ma < 0 do ma += 2 * math.PI
-	gap := (thickness * 0.5 + 2.5) / rad
+	gap := (thickness + 3) / rad // round caps reach half a thickness past each end
 	a := f32(0)
 	hover := -1
 	for v, i in values {

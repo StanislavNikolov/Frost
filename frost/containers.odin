@@ -178,10 +178,10 @@ begin_popup :: proc(id: ID, w: f32) -> bool {
 	ctx.opacity *= appear
 	r := Rect{math.round(x), math.round(y), w, max(h, 10)}
 
-	p := Patch{layer = .Overlay, shadow = len(R.layers[.Overlay].prims), shadow_off = {0, 6, 0, 6}}
-	draw_shadow({r.x, r.y + 6, r.w, r.h}, 10, 22, alpha(t.shadow, 1.0 if t.dark else 1.6))
+	p := Patch{layer = .Overlay, shadow = len(R.layers[.Overlay].prims), shadow_off = {0, 8, 0, 8}}
+	draw_shadow({r.x, r.y + 8, r.w, r.h}, 9, 30, {0, 0, 8, 150 if t.dark else 46})
 	p.bg = len(R.layers[.Overlay].prims)
-	draw_box(r, t.raised, 10, 1, t.border_strong if t.dark else t.border)
+	draw_box(r, t.raised, 9, 1, t.border_strong)
 	interact(pid ~ 2, r) // the body itself swallows clicks between items
 
 	l := push_layout(.Popup, .Column, r, 5, 1, true, id)
@@ -235,10 +235,10 @@ modal :: proc(open: ^bool, title: string = "", w: f32 = 440, top: f32 = -1, pad:
 	y := math.round((max((ctx.size.y - h) / 2 - 24, 16) if top < 0 else top) + (1 - appear) * 10)
 	ctx.opacity *= appear
 	r := Rect{x, y, ww, h}
-	p := Patch{layer = .Overlay, shadow = len(R.layers[.Overlay].prims), shadow_off = {0, 12, 0, 12}}
-	draw_shadow({r.x, r.y + 12, r.w, r.h}, 14, 40, alpha(t.shadow, 1.2 if t.dark else 2.4))
+	p := Patch{layer = .Overlay, shadow = len(R.layers[.Overlay].prims), shadow_off = {0, 24, 0, 24}}
+	draw_shadow({r.x, r.y + 24, r.w, r.h}, 12, 70, {0, 0, 8, 190 if t.dark else 80})
 	p.bg = len(R.layers[.Overlay].prims)
-	draw_box(r, t.raised, 14, 1, t.border_strong if t.dark else t.border)
+	draw_box(r, t.raised, 12, 1, t.border_strong)
 	interact(pid ~ 2, r)
 
 	l := push_layout(.Modal, .Column, r, pad, 12, true, id)
@@ -308,8 +308,8 @@ draw_toasts :: proc() {
 		id := ID(u64(uintptr(raw_data(ts.text))) | 1)
 		res := interact(id, r)
 		if res.clicked do ts.life = min(ts.life, age)
-		draw_shadow({r.x, r.y + 6, r.w, r.h}, 10, 22, alpha(t.shadow, 1.0 if t.dark else 1.8))
-		draw_box(r, t.raised, 10, 1, t.border_strong if t.dark else t.border)
+		draw_elevation(r, 10, 2)
+		draw_box(r, t.raised, 10, 1, t.border_strong)
 		ic: Icon
 		col: Color
 		switch ts.kind {
@@ -416,7 +416,7 @@ table_row :: proc(selected := false, loc := #caller_location) -> bool {
 	res := interact(id, r)
 	hv := anim(id, 0, 1 if res.hovered else 0, 30)
 	if selected {
-		draw_box(r, alpha(t.accent, 0.14 if t.dark else 0.08), 0)
+		draw_box(r, alpha(t.accent, 0.14 if t.dark else 0.07), 0)
 		draw_rect({r.x, r.y, 2, r.h}, t.accent)
 	} else if hv > 0 {
 		draw_box(r, alpha(t.hover, hv), 0)

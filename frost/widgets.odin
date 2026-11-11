@@ -17,8 +17,8 @@ text_style :: proc(kind: Text_Kind) -> Text_Style {
 	case .Small, .Small_Muted:  return {size = t.small_size}
 	case .Label:                return {size = t.small_size, weight = .Semibold}
 	case .Strong:               return {size = t.font_size, weight = .Semibold}
-	case .Heading:              return {size = 15, weight = .Semibold}
-	case .Title:                return {size = 20, weight = .Semibold}
+	case .Heading:              return {size = 14, weight = .Semibold}
+	case .Title:                return {size = 19, weight = .Semibold}
 	case .Display:              return {size = 30, weight = .Bold}
 	case .Mono:                 return {size = t.font_size - 0.5, font = .Mono}
 	}
@@ -78,10 +78,10 @@ separator :: proc(margin: f32 = 4) {
 	l := cur()
 	if l.dir == .Row {
 		r := place({1 + 2 * margin, l.rect.h})
-		draw_rect({r.x + margin, r.y + 4, 1, r.h - 8}, ctx.theme.divider if ctx.theme.dark else ctx.theme.border)
+		draw_rect({r.x + margin, r.y + 4, 1, r.h - 8}, ctx.theme.border)
 	} else {
 		r := place({0, 1 + 2 * margin}, FILL)
-		draw_rect({r.x, r.y + margin, r.w, 1}, ctx.theme.divider if ctx.theme.dark else ctx.theme.border)
+		draw_rect({r.x, r.y + margin, r.w, 1}, ctx.theme.border)
 	}
 }
 
@@ -93,7 +93,7 @@ Button_Style :: enum u8 { Default, Primary, Ghost, Danger, Subtle }
 @(private)
 focus_ring :: proc(r: Rect, radius: f32, focused: bool) {
 	if focused && ctx.focus_visible {
-		draw_box(inset(r, -3), {}, radius + 3, 2, alpha(ctx.theme.accent, 0.55))
+		draw_box(inset(r, -2), {}, radius + 2, 2, alpha(ctx.theme.accent, 0.6))
 	}
 }
 
@@ -101,31 +101,32 @@ focus_ring :: proc(r: Rect, radius: f32, focused: bool) {
 @(private)
 button_visual :: proc(r: Rect, style: Button_Style, h, p: f32, disabled: bool, radius: f32) -> (fg: Color) {
 	t := &ctx.theme
+	px := 1 / ctx.scale
 	switch style {
 	case .Default:
-		if !t.dark do draw_shadow(r, radius, 2, {0, 0, 0, 14}, {0, 1})
-		base := t.field if t.dark else t.surface
-		fill := over(over(base, alpha(t.hover, h * 1.6)), alpha(t.pressed, p))
-		top := lighten(fill, 0.025) if t.dark else fill
-		draw_box(r, top, radius, 1, mix(t.border_strong, t.text_faint, h * 0.35), fill)
+		// A raised key: lit from above, a hairline edge, a contact shadow.
+		if t.dark {
+			a := 16 + 10 * h + 6 * p
+			draw_box(r, {255, 255, 255, u8(a + 5)}, radius, 1, {255, 255, 255, 26}, Color{255, 255, 255, u8(a)})
+		} else {
+			draw_elevation(r, radius, 1)
+			fill := mix(mix(Color{255, 255, 255, 255}, Color{0xF5, 0xF5, 0xF7, 255}, h), Color{0xEB, 0xEB, 0xEE, 255}, p)
+			draw_box(r, fill, radius, 1, t.border_strong, darken(fill, 0.02))
+		}
 		fg = t.text
-	case .Primary:
-		base := t.accent
-		fill := mix(mix(base, lighten(base, 0.12), h), darken(base, 0.12), p)
-		draw_shadow(r, radius, 3, alpha(darken(base, 0.4), 0.35 if !t.dark else 0.5), {0, 1})
-		draw_box(r, lighten(fill, 0.07), radius, 1, darken(fill, 0.08), fill)
-		draw_box({r.x + radius * 0.6, r.y + 1, r.w - radius * 1.2, 1}, {255, 255, 255, 40})
-		fg = t.on_accent
-	case .Danger:
-		base := t.danger
-		fill := mix(mix(base, lighten(base, 0.1), h), darken(base, 0.12), p)
-		draw_box(r, lighten(fill, 0.06), radius, 1, darken(fill, 0.08), fill)
-		fg = {255, 255, 255, 255}
+	case .Primary, .Danger:
+		base := t.accent if style == .Primary else t.danger
+		fill := mix(mix(base, lighten(base, 0.09), h), darken(base, 0.1), p)
+		draw_shadow(r, radius, 3, alpha(darken(base, 0.55), 0.3 if !t.dark else 0.5), {0, 1})
+		draw_box(r, lighten(fill, 0.1), radius, 1, darken(fill, 0.2 if !t.dark else 0.05), darken(fill, 0.03))
+		// The inner rim light that makes a filled button look moulded, not printed.
+		draw_box(inset(r, px), {}, radius - px, 1, {255, 255, 255, 34})
+		fg = contrast_text(base)
 	case .Ghost:
-		if h > 0 || p > 0 do draw_box(r, over(alpha(t.hover, h * 1.4), alpha(t.pressed, p)), radius)
+		if h > 0 || p > 0 do draw_box(r, over(alpha(t.hover, h * 1.3), alpha(t.pressed, p)), radius)
 		fg = t.text
 	case .Subtle:
-		draw_box(r, over(over(alpha(t.hover, 1.2), alpha(t.hover, h * 1.5)), alpha(t.pressed, p)), radius)
+		draw_box(r, over(over(alpha(t.hover, 1.2), alpha(t.hover, h * 1.3)), alpha(t.pressed, p)), radius)
 		fg = t.text
 	}
 	if disabled do fg = alpha(fg, 0.45)
@@ -137,7 +138,7 @@ button :: proc(label: string, icon := Icon.None, style := Button_Style.Default, 
 	id := make_id(loc)
 	st := Text_Style{size = t.font_size, weight = .Medium}
 	tw := measure_text(label, st) if label != "" else 0
-	isz: f32 = 16 if icon != .None else 0
+	isz: f32 = 15 if icon != .None else 0
 	gap: f32 = 6 if icon != .None && label != "" else 0
 	padx: f32 = 12 if label != "" else 7
 	r := place({tw + isz + gap + 2 * padx, t.control_h}, w, h)
@@ -151,7 +152,7 @@ button :: proc(label: string, icon := Icon.None, style := Button_Style.Default, 
 	cw := tw + isz + gap
 	x := math.round(r.x + (r.w - cw) / 2)
 	if icon != .None {
-		draw_icon(icon, {x, r.y + (r.h - isz) / 2, isz, isz}, fg, 1.9)
+		draw_icon(icon, {x, r.y + (r.h - isz) / 2, isz, isz}, fg, 1.75)
 		x += isz + gap
 	}
 	if label != "" do draw_text_in({x, r.y, tw + 2, r.h}, label, st, fg)
@@ -174,7 +175,7 @@ icon_button :: proc(icon: Icon, tip: string = "", style := Button_Style.Ghost, s
 	if style == .Ghost do fg = mix(t.text_muted, t.text, hv)
 	if color.a > 0 do fg = color
 	is := math.round(sz * 0.56)
-	draw_icon(icon, {r.x + (r.w - is) / 2, r.y + (r.h - is) / 2, is, is}, fg, 1.9)
+	draw_icon(icon, {r.x + (r.w - is) / 2, r.y + (r.h - is) / 2, is, is}, fg, 1.75)
 	if tip != "" do tooltip(tip)
 	return res.clicked || (res.focused && (key_pressed(.Enter) || key_pressed(.Space)))
 }
@@ -196,6 +197,19 @@ link :: proc(label: string, loc := #caller_location) -> bool {
 // ---------------------------------------------------------------------------
 // Toggles
 
+// The box of a checkbox or radio: an empty well when off, a small filled
+// button when on.
+@(private)
+check_frame :: proc(b: Rect, radius: f32, on, hv: f32) {
+	t := &ctx.theme
+	if !t.dark do draw_shadow(b, radius, 1.5, {0, 0, 8, 14}, {0, 1})
+	off := Color{255, 255, 255, 14} if t.dark else Color{255, 255, 255, 255}
+	edge := mix(mix(t.border_strong, t.text_faint, hv * 0.7), darken(t.accent, 0.18 if !t.dark else 0), on)
+	fill := mix(off, t.accent, on)
+	draw_box(b, mix(fill, lighten(fill, 0.1), on), radius, 1, edge, fill)
+	if on > 0.5 do draw_box(inset(b, 1 / ctx.scale), {}, radius - 1 / ctx.scale, 1, {255, 255, 255, u8(40 * on)})
+}
+
 checkbox :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
@@ -210,12 +224,11 @@ checkbox :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
 	b := Rect{r.x, r.y + math.round((r.h - B) / 2), B, B}
 	focus_ring(b, 4.5, res.focused)
-	off_fill := t.field if t.dark else t.surface
-	draw_box(b, mix(off_fill, t.accent, on), 4.5, 1, mix(mix(t.border_strong, t.text_faint, hv), darken(t.accent, 0.1), on))
+	check_frame(b, 4.5, on, hv)
 	if on > 0.01 {
 		k := 0.6 + 0.4 * on
 		ir := Rect{b.x + B/2 - B/2 * k, b.y + B/2 - B/2 * k, B * k, B * k}
-		draw_icon(.Check, ir, alpha(t.on_accent, on), 3)
+		draw_icon(.Check, ir, alpha(contrast_text(t.accent), on), 2.6)
 	}
 	if label != "" do draw_text_in({b.x + B + 8, r.y, tw + 2, r.h}, label, st, t.text)
 	return changed
@@ -236,9 +249,8 @@ radio :: proc(label: string, selected: ^int, value: int, loc := #caller_location
 	c := [2]f32{r.x + B/2, r.y + r.h/2}
 	b := Rect{c.x - B/2, c.y - B/2, B, B}
 	focus_ring(b, B/2, res.focused)
-	off_fill := t.field if t.dark else t.surface
-	draw_box(b, mix(off_fill, t.accent, on), B/2, 1, mix(mix(t.border_strong, t.text_faint, hv), darken(t.accent, 0.1), on))
-	if on > 0.01 do draw_circle(c, 3.2 * on, t.on_accent)
+	check_frame(b, B/2, on, hv)
+	if on > 0.01 do draw_circle(c, 3 * on, contrast_text(t.accent))
 	if label != "" do draw_text_in({b.x + B + 8, r.y, tw + 2, r.h}, label, st, t.text)
 	return changed
 }
@@ -249,7 +261,7 @@ toggle :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	id := make_id(loc)
 	st := text_style(.Body)
 	tw := measure_text(label, st) if label != "" else 0
-	TW :: 32
+	TW :: 30
 	TH :: 18
 	r := place({TW + (10 + tw if label != "" else 0), TH + 6})
 	res := interact(id, r, {.Focusable})
@@ -260,15 +272,16 @@ toggle :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	pr := anim(id, 2, 1 if res.down else 0, 30)
 	tr := Rect{r.x, r.y + math.round((r.h - TH) / 2), TW, TH}
 	focus_ring(tr, TH/2, res.focused)
-	off := Color{0x3A, 0x3C, 0x46, 255} if t.dark else Color{0xDC, 0xDC, 0xE3, 255}
-	off = mix(off, lighten(off, 0.08) if t.dark else darken(off, 0.06), hv)
-	draw_box(tr, mix(off, t.accent, on), TH/2)
+	off := Color{255, 255, 255, 40} if t.dark else Color{0x10, 0x10, 0x18, 44}
+	off.a += u8(hv * 14)
+	track := mix(off, t.accent, on)
+	draw_box(tr, track, TH/2, 1, {0, 0, 0, 16}, mix(track, lighten(track, 0.08), on))
 	K: f32 = TH - 4
 	kw := K + 3 * pr
 	kx := tr.x + 2 + (TW - 4 - kw) * on
 	kr := Rect{kx, tr.y + 2, kw, K}
-	draw_shadow(kr, K/2, 3, {0, 0, 0, 70}, {0, 1})
-	draw_box(kr, {255, 255, 255, 255}, K/2)
+	draw_shadow(kr, K/2, 3, {0, 0, 8, 80}, {0, 1})
+	draw_box(kr, {255, 255, 255, 255}, K/2, 0, {}, Color{0xF4, 0xF4, 0xF6, 255})
 	if label != "" do draw_text_in({tr.x + TW + 10, r.y, tw + 2, r.h}, label, st, t.text)
 	return changed
 }
@@ -293,7 +306,7 @@ slider :: proc(label: string, v: ^f32, lo: f32 = 0, hi: f32 = 1, step: f32 = 0, 
 	tr := Rect{r.x, r.y + head, r.w, TRACK_H}
 	res := interact(id, tr, {.Focusable})
 	old := v^
-	K :: 16
+	K :: 14
 	if res.down {
 		mx := mouse_pos().x
 		f := clamp((mx - tr.x - K/2) / max(tr.w - K, 1), 0, 1)
@@ -313,14 +326,14 @@ slider :: proc(label: string, v: ^f32, lo: f32 = 0, hi: f32 = 1, step: f32 = 0, 
 
 	cy := tr.y + TRACK_H / 2
 	track := Rect{tr.x, cy - 2, tr.w, 4}
-	draw_box(track, Color{0x2E, 0x30, 0x38, 255} if t.dark else Color{0xE3, 0xE3, 0xEA, 255}, 2)
+	draw_box(track, t.track, 2)
 	kx := tr.x + K/2 + fx * (tr.w - K)
-	draw_box({track.x, track.y, kx - track.x, 4}, t.accent, 2)
+	draw_box({track.x, track.y, kx - track.x, 4}, lighten(t.accent, 0.08), 2, 0, {}, t.accent)
 	kc := [2]f32{kx, cy}
-	ks := K/2 + hv * 1.5
+	ks := K/2 + hv * 1
 	if res.focused && ctx.focus_visible do draw_circle(kc, ks + 4, alpha(t.accent, 0.35))
-	draw_shadow({kc.x - ks, kc.y - ks, ks * 2, ks * 2}, ks, 4, {0, 0, 0, 80}, {0, 1})
-	draw_box({kc.x - ks, kc.y - ks, ks * 2, ks * 2}, {255, 255, 255, 255}, ks, 1, alpha(t.accent, 0.25 + 0.5 * hv))
+	draw_shadow({kc.x - ks, kc.y - ks, ks * 2, ks * 2}, ks, 4, {0, 0, 8, 70}, {0, 1.5})
+	draw_box({kc.x - ks, kc.y - ks, ks * 2, ks * 2}, {255, 255, 255, 255}, ks, 1, {0, 0, 8, 46}, Color{0xF2, 0xF2, 0xF5, 255})
 	if res.down && label == "" {
 		tooltip_at(fmt.tprintf(format, v^), {kc.x - 30, tr.y - 30, 60, 0})
 	}
@@ -340,7 +353,7 @@ progress :: proc(value: f32, w: f32 = FILL, h: f32 = 6, color: Color = {}, loc :
 	id := make_id(loc)
 	r := place({120, h}, w, AUTO, true)
 	c := color if color.a > 0 else t.accent
-	draw_box(r, Color{0x2A, 0x2C, 0x33, 255} if t.dark else Color{0xE8, 0xE8, 0xEE, 255}, h / 2)
+	draw_box(r, t.track, h / 2)
 	if value < 0 {
 		ph := f32(math.mod(ctx.time * 0.9, 1.0))
 		x0 := r.x + (ph * 1.4 - 0.4) * r.w
@@ -349,7 +362,7 @@ progress :: proc(value: f32, w: f32 = FILL, h: f32 = 6, color: Color = {}, loc :
 		ctx.redraw = true
 	} else {
 		v := anim(id, 0, clamp(value, 0, 1), 12)
-		if v > 0 do draw_box({r.x, r.y, max(r.w * v, h), h}, c, h / 2, 0, {}, lighten(c, 0.1))
+		if v > 0 do draw_box({r.x, r.y, max(r.w * v, h), h}, lighten(c, 0.1), h / 2, 0, {}, c)
 	}
 }
 
@@ -359,8 +372,8 @@ spinner :: proc(size: f32 = 16, color: Color = {}) {
 	a := f32(math.mod(ctx.time * 5.5, 2 * math.PI))
 	cen := [2]f32{r.x + size / 2, r.y + size / 2}
 	rad := size / 2 - 1.5
-	draw_ring(cen, rad + 0.75, 1.5, alpha(c, 0.18))
-	draw_arc(cen, rad, a, a + 1.6, 1.8, c)
+	draw_ring(cen, rad + 0.75, 1.5, alpha(c, 0.2))
+	draw_arc(cen, rad, a, a + 1.6, 1.5, c)
 	ctx.redraw = true
 }
 
@@ -369,16 +382,19 @@ spinner :: proc(size: f32 = 16, color: Color = {}) {
 
 badge :: proc(s: string, color: Color = {}, solid := false) {
 	t := &ctx.theme
-	st := Text_Style{size = 11, weight = .Semibold}
+	st := Text_Style{size = 11, weight = .Medium}
 	tw := measure_text(s, st)
-	r := place({tw + 14, 20})
 	c := color if color.a > 0 else t.accent
 	if solid {
-		draw_box(r, c, 10)
+		r := place({max(tw + 12, 18), 18})
+		draw_box(r, lighten(c, 0.08), 9, 0, {}, c)
 		draw_text_in(r, s, st, contrast_text(c), .Center)
 	} else {
-		draw_box(r, alpha(c, 0.16 if t.dark else 0.11), 10)
-		draw_text_in(r, s, st, lighten(c, 0.15) if t.dark else darken(c, 0.1), .Center)
+		// A tinted label: a wash of the color, a hairline of it, and text
+		// pulled toward the foreground so it stays readable.
+		r := place({tw + 14, 20})
+		draw_box(r, alpha(c, 0.15 if t.dark else 0.09), 6, 1, alpha(c, 0.3 if t.dark else 0.24))
+		draw_text_in(r, s, st, mix(c, t.text, 0.3) if t.dark else darken(c, 0.22), .Center)
 	}
 }
 
@@ -388,11 +404,18 @@ status_dot :: proc(color: Color, size: f32 = 8) {
 	draw_circle({r.x + size/2, r.y + size/2}, size/2, color)
 }
 
-// A stable pleasant color for a string (avatars, tags).
+@(private) IDENTITY_COLORS := [?]Color{
+	{0x6E, 0x62, 0xE0, 255}, {0x3B, 0x82, 0xE8, 255}, {0x18, 0xA5, 0xB5, 255}, {0x2F, 0xA8, 0x6E, 255},
+	{0xDB, 0x95, 0x1F, 255}, {0xE3, 0x6A, 0x3A, 255}, {0xDB, 0x4F, 0x84, 255}, {0xA4, 0x58, 0xD6, 255},
+}
+
+// A stable color for a string (avatars, tags), from a palette that works
+// under white text on both themes.
 color_for :: proc(s: string) -> Color {
 	h: u32 = 2166136261
 	for c in transmute([]u8)s do h = (h ~ u32(c)) * 16777619
-	return hsv(f32(h % 360) / 360, 0.45, 0.82 if ctx.theme.dark else 0.72)
+	h ~= h >> 15; h *= 0x2C1B3C6D; h ~= h >> 12
+	return IDENTITY_COLORS[h % len(IDENTITY_COLORS)]
 }
 
 avatar :: proc(name: string, size: f32 = 32, color: Color = {}, online := -1) {
@@ -402,7 +425,7 @@ avatar :: proc(name: string, size: f32 = 32, color: Color = {}, online := -1) {
 
 draw_avatar :: proc(r: Rect, name: string, color: Color = {}, online := -1) {
 	c := color if color.a > 0 else color_for(name)
-	draw_box(r, lighten(c, 0.08), r.w / 2, 0, {}, darken(c, 0.06))
+	draw_box(r, lighten(c, 0.14), r.w / 2, 1, {0, 0, 8, 24}, c)
 	initials: [2]u8
 	n := 0
 	prev := u8(' ')
@@ -411,12 +434,12 @@ draw_avatar :: proc(r: Rect, name: string, color: Color = {}, online := -1) {
 		if prev == ' ' && ch != ' ' && n < max_n { initials[n] = ch; n += 1 }
 		prev = ch
 	}
-	st := Text_Style{size = math.round(r.w * (0.38 if n > 1 else 0.44)), weight = .Semibold}
-	draw_text_in(r, string(initials[:n]), st, {255, 255, 255, 240}, .Center)
+	st := Text_Style{size = math.round(r.w * (0.36 if n > 1 else 0.44)), weight = .Semibold}
+	draw_text_in(r, string(initials[:n]), st, {255, 255, 255, 255}, .Center)
 	if online >= 0 {
 		d := max(r.w * 0.3, 8)
 		dc := [2]f32{r.x + r.w - d/2 + 1, r.y + r.h - d/2 + 1}
-		draw_circle(dc, d/2 + 2, ctx.theme.panel)
+		draw_circle(dc, d/2 + 1.5, ctx.theme.panel)
 		draw_circle(dc, d/2, ctx.theme.success if online > 0 else ctx.theme.text_faint)
 	}
 }
@@ -427,7 +450,8 @@ kbd :: proc(s: string) {
 	st := Text_Style{size = 11, weight = .Medium}
 	tw := measure_text(s, st)
 	r := place({max(tw + 10, 20), 20})
-	draw_box(r, t.field, 5, 1, t.border_strong)
+	if !t.dark do draw_shadow(r, 5, 1, {0, 0, 8, 22}, {0, 1})
+	draw_box(r, Color{255, 255, 255, 16} if t.dark else Color{255, 255, 255, 255}, 5, 1, t.border_strong)
 	draw_text_in(r, s, st, t.text_muted, .Center)
 }
 
@@ -450,8 +474,8 @@ tabs :: proc(selected: ^int, labels: []string, style := Tabs_Style.Underline, w:
 		widths[i] = measure_text(l, st) + 2 * pad
 		total += widths[i]
 	}
-	h: f32 = 38 if style == .Underline else t.control_h
-	inner: f32 = 3 if style == .Segmented else 0
+	h: f32 = 36 if style == .Underline else t.control_h
+	inner: f32 = 2 if style == .Segmented else 0
 	r := place({total + 2 * inner, h}, w, AUTO, style == .Underline)
 	if style == .Segmented && r.w > total + 2 * inner {
 		extra := (r.w - total - 2 * inner) / f32(len(labels))
@@ -460,7 +484,7 @@ tabs :: proc(selected: ^int, labels: []string, style := Tabs_Style.Underline, w:
 	changed := false
 	switch style {
 	case .Underline: draw_rect({r.x, r.y + r.h - 1, r.w, 1}, t.border)
-	case .Segmented: draw_box(r, Color{0x1E, 0x1F, 0x25, 255} if t.dark else Color{0xEF, 0xEF, 0xF2, 255}, t.radius + 1)
+	case .Segmented: draw_box(r, alpha(t.track, 0.8), t.radius + 1)
 	case .Pills:
 	}
 	x := r.x + inner
@@ -485,16 +509,17 @@ tabs :: proc(selected: ^int, labels: []string, style := Tabs_Style.Underline, w:
 		draw_box({ax + pad - 4, r.y + r.h - 2, aw - 2 * pad + 8, 2}, t.accent, 1)
 	case .Segmented:
 		sr := Rect{ax, r.y + inner, aw, r.h - 2 * inner}
-		draw_shadow(sr, t.radius - 1, 3, {0, 0, 0, 40 if !t.dark else 90}, {0, 1})
-		draw_box(sr, Color{0x2E, 0x30, 0x38, 255} if t.dark else Color{255, 255, 255, 255}, t.radius - 1)
+		draw_shadow(sr, t.radius - 1, 3, {0, 0, 8, 36 if !t.dark else 90}, {0, 1})
+		if t.dark do draw_box(sr, {0x3A, 0x3A, 0x40, 255}, t.radius - 1, 1, {255, 255, 255, 20}, Color{0x34, 0x34, 0x3A, 255})
+		else do draw_box(sr, {255, 255, 255, 255}, t.radius - 1, 1, {0, 0, 8, 22})
 	case .Pills:
-		draw_box({ax, r.y, aw, r.h}, alpha(t.accent, 0.16), t.radius)
+		draw_box({ax, r.y, aw, r.h}, alpha(t.accent, 0.18 if t.dark else 0.11), t.radius)
 	}
 	x = r.x + inner
 	for l, i in labels {
 		sel := i == selected^
 		c := t.text if sel else t.text_muted
-		if style == .Pills && sel do c = lighten(t.accent, 0.2) if t.dark else t.accent
+		if style == .Pills && sel do c = mix(t.accent, t.text, 0.35) if t.dark else darken(t.accent, 0.12)
 		draw_text_in({x, r.y, widths[i], r.h}, l, st, c, .Center)
 		x += widths[i]
 	}
@@ -512,32 +537,30 @@ segmented :: proc(selected: ^int, labels: []string, w: f32 = AUTO, loc := #calle
 nav_item :: proc(label: string, icon := Icon.None, selected := false, count := 0, indent: f32 = 0, color: Color = {}, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
-	r := place({0, 30}, FILL)
+	r := place({0, 28}, FILL)
 	res := interact(id, r)
 	hv := anim(id, 0, 1 if res.hovered else 0, 26)
-	if selected {
-		draw_box(r, t.pressed if t.dark else alpha(t.accent, 0.1), t.radius - 1)
-	} else if hv > 0 {
-		draw_box(r, alpha(t.hover, hv * 1.3), t.radius - 1)
-	}
+	sel := anim(id, 1, 1 if selected else 0, 40)
+	// Selection is a neutral wash; the accent shows only in the icon, so a
+	// sidebar full of items stays calm.
+	if sel > 0.01 do draw_box(r, alpha(t.pressed, sel), t.radius)
+	if hv > 0 && !selected do draw_box(r, alpha(t.hover, hv), t.radius)
 	x := r.x + 8 + indent
-	fg := t.text if selected else mix(t.text_muted, t.text, hv * 0.6)
-	if selected && !t.dark do fg = darken(t.accent, 0.15)
+	fg := mix(mix(t.text_muted, t.text, hv * 0.7), t.text, sel)
 	if icon != .None {
-		ic := color if color.a > 0 else (t.accent if selected else fg)
-		if selected && !t.dark do ic = t.accent
-		draw_icon(icon, {x, r.y + 7, 16, 16}, ic, 1.9)
+		ic := color if color.a > 0 else mix(fg, t.accent, sel)
+		draw_icon(icon, {x, r.y + 6, 16, 16}, ic, 1.75)
 		x += 24
 	}
 	st := Text_Style{size = t.font_size, weight = .Medium if selected else .Regular}
 	right := r.x + r.w - 8
 	if count > 0 {
 		cs := fmt.tprint(count)
-		cst := Text_Style{size = 11, weight = .Semibold}
-		cw := max(measure_text(cs, cst) + 12, 20)
-		cr := Rect{right - cw, r.y + 6, cw, 18}
-		draw_box(cr, t.accent, 9)
-		draw_text_in(cr, cs, cst, t.on_accent, .Center)
+		cst := Text_Style{size = 10.5, weight = .Semibold}
+		cw := max(measure_text(cs, cst) + 10, 17)
+		cr := Rect{right - cw, r.y + 5.5, cw, 17}
+		draw_box(cr, lighten(t.accent, 0.08), 8.5, 0, {}, t.accent)
+		draw_text_in(cr, cs, cst, contrast_text(t.accent), .Center)
 		right = cr.x - 6
 	}
 	draw_text_clipped({x, r.y, right - x, r.h}, label, st, fg)
@@ -547,9 +570,9 @@ nav_item :: proc(label: string, icon := Icon.None, selected := false, count := 0
 // A small uppercase-ish caption above a group of nav items.
 section :: proc(s: string, loc := #caller_location) {
 	t := &ctx.theme
-	st := Text_Style{size = 11, weight = .Semibold}
+	st := Text_Style{size = 11, weight = .Medium}
 	r := place({measure_text(s, st), 26}, FILL)
-	draw_text_in({r.x + 8, r.y + 6, r.w - 8, r.h - 6}, s, st, t.text_faint)
+	draw_text_in({r.x + 8, r.y + 6, r.w - 8, r.h - 6}, s, st, mix(t.text_faint, t.text_muted, 0.35))
 }
 
 // A collapsible header. Returns whether its contents should be shown.
@@ -567,7 +590,7 @@ collapsing :: proc(label: string, default_open := true, loc := #caller_location)
 	c := [2]f32{r.x + 12, r.y + r.h / 2}
 	a := rot * math.PI / 2
 	draw_chevron(c, a, 4, 1.6, t.text_muted)
-	draw_text_in({r.x + 24, r.y, r.w - 24, r.h}, label, Text_Style{size = t.font_size, weight = .Semibold}, t.text)
+	draw_text_in({r.x + 24, r.y, r.w - 24, r.h}, label, Text_Style{size = t.font_size, weight = .Medium}, t.text)
 	return st_.flag
 }
 
@@ -590,9 +613,9 @@ tree_item :: proc(label: string, icon: Icon, depth: int, open: ^bool = nil, sele
 	res := interact(id, r)
 	hv := anim(id, 0, 1 if res.hovered else 0, 26)
 	if selected {
-		draw_box(r, t.pressed if t.dark else alpha(t.accent, 0.1), 5)
+		draw_box(r, t.pressed, 5)
 	} else if hv > 0 {
-		draw_box(r, alpha(t.hover, hv * 1.3), 5)
+		draw_box(r, alpha(t.hover, hv), 5)
 	}
 	x := r.x + 6 + f32(depth) * 14
 	if open != nil {
@@ -627,11 +650,11 @@ dropdown :: proc(selected: ^int, options: []string, w: f32 = 200, placeholder :=
 	hv := anim(id, 0, 1 if res.hovered || open else 0, 26)
 	focus_ring(r, t.radius, res.focused && !open)
 	button_visual(r, .Default, hv, 0, false, t.radius)
-	if open do draw_box(r, {}, t.radius, 1, alpha(t.accent, 0.8))
+	if open do draw_box(r, {}, t.radius, 1, t.accent)
 	st := text_style(.Body)
 	cur_label := options[selected^] if selected^ >= 0 && selected^ < len(options) else placeholder
 	draw_text_clipped({r.x + 10, r.y, r.w - 34, r.h}, cur_label, st, t.text if selected^ >= 0 else t.text_faint)
-	draw_icon(.Chevron_Down, {r.x + r.w - 24, r.y + (r.h - 14) / 2, 14, 14}, t.text_muted, 2.2)
+	draw_icon(.Chevron_Down, {r.x + r.w - 23, r.y + (r.h - 14) / 2, 14, 14}, t.text_faint, 2)
 
 	changed := false
 	if popup(id, w = max(r.w, 160)) {
@@ -694,28 +717,27 @@ context_menu :: proc(w: f32 = 220, loc := #caller_location) -> bool {
 menu_item :: proc(label: string, shortcut := "", icon := Icon.None, checked := false, highlighted := false, danger := false, disabled := false, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
-	r := place({0, 30}, FILL)
+	r := place({0, 28}, FILL)
 	res := interact(id, r)
 	if disabled do res = {}
-	hv := anim(id, 0, 1 if res.hovered || highlighted else 0, 40)
-	if hv > 0 do draw_box(r, alpha(t.danger if danger else t.accent, hv * (0.9 if res.hovered else 0.18)), 6)
+	hv := anim(id, 0, 1 if res.hovered || highlighted else 0, 50)
+	if hv > 0 do draw_box(r, alpha(alpha(t.danger, 0.14) if danger else t.pressed, hv), 5)
 	fg := t.text
 	if danger do fg = t.danger
-	if res.hovered do fg = {255, 255, 255, 255}
 	if disabled do fg = t.text_faint
 	x := r.x + 8
 	if icon != .None {
-		draw_icon(icon, {x, r.y + 7, 16, 16}, fg if res.hovered else (t.danger if danger else t.text_muted), 1.9)
+		draw_icon(icon, {x, r.y + 6, 16, 16}, t.danger if danger else mix(t.text_muted, t.text, hv), 1.75)
 		x += 24
 	} else if checked {
-		draw_icon(.Check, {x, r.y + 8, 14, 14}, fg if res.hovered else t.accent, 2.4)
+		draw_icon(.Check, {x, r.y + 7, 14, 14}, t.accent, 2.4)
 		x += 22
 	} else {
-		x += 4
+		x += 2
 	}
 	draw_text_clipped({x, r.y, r.x + r.w - x - 8, r.h}, label, text_style(.Body), fg)
 	if shortcut != "" {
-		draw_text_in({r.x, r.y, r.w - 10, r.h}, shortcut, text_style(.Small), alpha(fg, 0.75) if res.hovered else t.text_faint, .End)
+		draw_text_in({r.x, r.y, r.w - 8, r.h}, shortcut, text_style(.Small), t.text_faint, .End)
 	}
 	if res.clicked {
 		close_popup()
@@ -726,7 +748,7 @@ menu_item :: proc(label: string, shortcut := "", icon := Icon.None, checked := f
 
 menu_separator :: proc() {
 	r := place({0, 9}, FILL)
-	draw_rect({r.x + 6, r.y + 4, r.w - 12, 1}, ctx.theme.border)
+	draw_rect({r.x - 5, r.y + 4, r.w + 10, 1}, ctx.theme.divider)
 }
 
 // ---------------------------------------------------------------------------
@@ -753,16 +775,16 @@ draw_tooltip :: proc() {
 	t := &ctx.theme
 	pl, pc := set_layer(.Tooltip)
 	defer restore_layer(pl, pc)
-	st := Text_Style{size = 12, weight = .Medium}
+	st := Text_Style{size = 12}
 	tw := measure_text(ctx.tooltip_text, st)
-	w, h := tw + 16, f32(26)
+	w, h := tw + 16, f32(24)
 	a := ctx.tooltip_rect
 	x := clamp(a.x + a.w / 2 - w / 2, 4, ctx.size.x - w - 4)
 	y := a.y + a.h + 6
 	if y + h > ctx.size.y - 4 do y = a.y - h - 6
 	r := Rect{math.round(x), math.round(y), w, h}
-	draw_shadow(r, 6, 10, {0, 0, 0, 60 if !t.dark else 120}, {0, 3})
-	draw_box(r, t.tooltip, 6, 1, Color{255, 255, 255, 18} if t.dark else Color{0, 0, 0, 0})
+	draw_shadow(r, 6, 12, {0, 0, 8, 50 if !t.dark else 130}, {0, 4})
+	draw_box(r, t.tooltip, 6, 1, {255, 255, 255, 24})
 	draw_text_in(r, ctx.tooltip_text, st, t.tooltip_text, .Center)
 }
 
@@ -781,7 +803,7 @@ card :: proc(pad: f32 = 16, w: f32 = FILL, h: f32 = AUTO, gap: f32 = -1, bg: Col
 	if !t.dark {
 		p.shadow = len(R.layers[R.layer].prims)
 		p.shadow_off = {0, 1, 0, 1}
-		draw_shadow({r.x, r.y + 1, r.w, max(r.h, 1)}, t.radius_lg, 4, {0x10, 0x14, 0x28, 14})
+		draw_shadow({r.x, r.y + 1, r.w, max(r.h, 1)}, t.radius_lg, 3, {0, 0, 8, 13})
 		if len(R.layers[R.layer].prims) == p.shadow do p.shadow = -1
 	}
 	p.bg = len(R.layers[R.layer].prims)

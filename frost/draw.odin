@@ -21,7 +21,12 @@ draw_box :: proc(r: Rect, fill: Color, radius: [4]f32 = 0, border: f32 = 0, bord
 	s := ctx.scale
 	x0, y0 := math.round(r.x * s), math.round(r.y * s)
 	x1, y1 := math.round((r.x + r.w) * s), math.round((r.y + r.h) * s)
-	bw := max(math.round(border * s), 1) if border > 0 else 0
+	// Hairlines: a 1 unit border or a rect 1 unit thick is one physical
+	// pixel, whatever the display scale.
+	if r.w == 1 do x1 = x0 + 1
+	if r.h == 1 do y1 = y0 + 1
+	bw: f32
+	if border > 0 do bw = 1 if border <= 1 else math.round(border * s)
 	push_prim(Prim{
 		kind = .Rect,
 		a = {x0, y0, x1, y1},
@@ -57,6 +62,25 @@ draw_shadow :: proc(r: Rect, radius: f32, blur: f32, color: Color, offset: [2]f3
 		b = {min(radius * s, min(x1 - x0, y1 - y0) / 2), sigma, 0, 0},
 		color = opacity_mul(color),
 	}, {x0 - pad, y0 - pad, x1 + pad, y1 + pad})
+}
+
+// The drop shadow of something floating above the page: 1 for a resting
+// card or control, 2 for menus and popovers, 3 for dialogs. Two layers, a
+// tight contact shadow and a wide ambient one, read as depth where a single
+// blur reads as a smudge.
+draw_elevation :: proc(r: Rect, radius: f32, level: int) {
+	k: f32 = 2.4 if ctx.theme.dark else 1
+	sh :: proc(a, k: f32) -> Color { return {0, 0, 8, u8(min(a * k, 255))} }
+	switch level {
+	case 1:
+		draw_shadow(r, radius, 2, sh(15, k), {0, 1})
+	case 2:
+		draw_shadow(r, radius, 28, sh(30, k), {0, 10})
+		draw_shadow(r, radius, 5, sh(20, k), {0, 2})
+	case:
+		draw_shadow(r, radius, 64, sh(52, k), {0, 28})
+		draw_shadow(r, radius, 14, sh(24, k), {0, 6})
+	}
 }
 
 // An anti-aliased line with round caps.
