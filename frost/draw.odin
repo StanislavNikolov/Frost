@@ -1,0 +1,161 @@
+package frost
+
+// Drawing in logical pixels. Everything here emits primitives into the
+// current layer, clipped to the current clip rect. Rect edges snap to
+// physical pixels so 1px borders stay crisp at any scale.
+
+import "core:math"
+
+@(private)
+opacity_mul :: #force_inline proc(c: Color) -> Color {
+	if ctx.opacity >= 1 do return c
+	return {c.r, c.g, c.b, u8(f32(c.a) * ctx.opacity)}
+}
+
+// A rectangle with optional rounded corners (tl, tr, br, bl), an inside
+// border, and a vertical gradient from fill to fill2.
+draw_box :: proc(r: Rect, fill: Color, radius: [4]f32 = 0, border: f32 = 0, border_color: Color = {}, fill2: Maybe(Color) = nil) {
+	if r.w <= 0 || r.h <= 0 do return
+	f2 := fill2.? or_else fill
+	if fill.a == 0 && f2.a == 0 && (border <= 0 || border_color.a == 0) do return
+	s := ctx.scale
+	x0, y0 := math.round(r.x * s), math.round(r.y * s)
+	x1, y1 := math.round((r.x + r.w) * s), math.round((r.y + r.h) * s)
+	bw := max(math.round(border * s), 1) if border > 0 else 0
+	push_prim(Prim{
+		kind = .Rect,
+		a = {x0, y0, x1, y1},
+		b = radius * s,
+		color = opacity_mul(fill),
+		color2 = opacity_mul(f2),
+		bcolor = opacity_mul(border_color),
+		border = bw,
+	}, {x0 - 1, y0 - 1, x1 + 1, y1 + 1})
+}
+
+draw_rect :: proc(r: Rect, color: Color, radius: f32 = 0) {
+	draw_box(r, color, radius)
+}
+
+// Outline only.
+draw_rect_lines :: proc(r: Rect, color: Color, radius: f32 = 0, width: f32 = 1) {
+	draw_box(r, {}, radius, width, color)
+}
+
+// A soft drop shadow for a rounded rect. blur is the visual blur radius.
+draw_shadow :: proc(r: Rect, radius: f32, blur: f32, color: Color, offset: [2]f32 = {0, 0}, spread: f32 = 0) {
+	if color.a == 0 do return
+	s := ctx.scale
+	r := inset(offset_rect(r, offset), -spread)
+	x0, y0 := r.x * s, r.y * s
+	x1, y1 := (r.x + r.w) * s, (r.y + r.h) * s
+	sigma := max(blur * s * 0.5, 0.5)
+	pad := sigma * 3 + 1
+	push_prim(Prim{
+		kind = .Shadow,
+		a = {x0, y0, x1, y1},
+		b = {min(radius * s, min(x1 - x0, y1 - y0) / 2), sigma, 0, 0},
+		color = opacity_mul(color),
+	}, {x0 - pad, y0 - pad, x1 + pad, y1 + pad})
+}
+
+// An anti-aliased line with round caps.
+draw_line :: proc(a, b: [2]f32, width: f32, color: Color) {
+	s := ctx.scale
+	pa, pb := a * s, b * s
+	w := width * s
+	pad := w * 0.5 + 2
+	push_prim(Prim{
+		kind = .Segment,
+		a = {pa.x, pa.y, pb.x, pb.y},
+		b = {w, 0, 0, 0},
+		color = opacity_mul(color),
+	}, {min(pa.x, pb.x) - pad, min(pa.y, pb.y) - pad, max(pa.x, pb.x) + pad, max(pa.y, pb.y) + pad})
+}
+
+draw_polyline :: proc(points: [][2]f32, width: f32, color: Color) {
+	for i in 1..<len(points) do draw_line(points[i-1], points[i], width, color)
+}
+
+draw_circle :: proc(center: [2]f32, radius: f32, color: Color) {
+	draw_box({center.x - radius, center.y - radius, radius * 2, radius * 2}, color, radius)
+}
+
+draw_ring :: proc(center: [2]f32, radius: f32, width: f32, color: Color) {
+	draw_box({center.x - radius, center.y - radius, radius * 2, radius * 2}, {}, radius, width, color)
+}
+
+// An arc from angle a0 to a1 (radians, 0 = right, clockwise on screen).
+draw_arc :: proc(center: [2]f32, radius: f32, a0, a1: f32, width: f32, color: Color) {
+	n := clamp(int(abs(a1 - a0) * radius * ctx.scale / 5), 3, 128)
+	prev := center + radius * [2]f32{math.cos(a0), math.sin(a0)}
+	for i in 1..=n {
+		t := a0 + (a1 - a0) * f32(i) / f32(n)
+		p := center + radius * [2]f32{math.cos(t), math.sin(t)}
+		draw_line(prev, p, width, color)
+		prev = p
+	}
+}
+
+// A filled triangle; c gets color_c (for gradients), the others color.
+draw_triangle :: proc(a, b, c: [2]f32, color: Color, color_c: Maybe(Color) = nil) {
+	s := ctx.scale
+	pa, pb, pc := a * s, b * s, c * s
+	push_prim(Prim{
+		kind = .Triangle,
+		a = {pa.x, pa.y, pb.x, pb.y},
+		b = {pc.x, pc.y, 0, 0},
+		color = opacity_mul(color),
+		color2 = opacity_mul(color_c.? or_else color),
+	}, {min(pa.x, pb.x, pc.x), min(pa.y, pb.y, pc.y), max(pa.x, pb.x, pc.x), max(pa.y, pb.y, pc.y)})
+}
+
+// A texture (from drawjoy.upload_texture) in r, with rounded corners.
+draw_image :: proc(texture: u32, r: Rect, uv: [4]f32 = {0, 0, 1, 1}, tint: Color = {255, 255, 255, 255}, radius: f32 = 0) {
+	s := ctx.scale
+	x0, y0 := math.round(r.x * s), math.round(r.y * s)
+	x1, y1 := math.round((r.x + r.w) * s), math.round((r.y + r.h) * s)
+	push_image_prim(Prim{
+		kind = .Image,
+		a = {x0, y0, x1, y1},
+		b = radius * s,
+		uv = uv,
+		color = opacity_mul(tint),
+	}, {x0 - 1, y0 - 1, x1 + 1, y1 + 1}, texture)
+}
+
+// One line of text with its top-left at pos. Returns its width.
+draw_text :: proc(pos: [2]f32, text: string, style: Text_Style, color: Color) -> f32 {
+	return draw_text_raw(pos, line_height(style), text, style, opacity_mul(color))
+}
+
+// One line of text aligned inside r (vertically centered).
+draw_text_in :: proc(r: Rect, text: string, style: Text_Style, color: Color, align := Align.Start) -> f32 {
+	x := r.x
+	if align != .Start {
+		w := measure_text(text, style)
+		x = r.x + (r.w - w) / 2 if align == .Center else r.x + r.w - w
+	}
+	return draw_text_raw({x, r.y}, r.h, text, style, opacity_mul(color))
+}
+
+// Text with an ellipsis if it does not fit in max_w.
+draw_text_clipped :: proc(r: Rect, text: string, style: Text_Style, color: Color, align := Align.Start) {
+	w := measure_text(text, style)
+	if w <= r.w {
+		draw_text_in(r, text, style, color, align)
+		return
+	}
+	ell := "…"
+	ew := measure_text(ell, style)
+	idx := text_index_at(text, style, r.w - ew)
+	for idx > 0 && text_x_of(text, style, idx) > r.w - ew do idx -= 1
+	x := draw_text_raw({r.x, r.y}, r.h, text[:idx], style, opacity_mul(color))
+	draw_text_raw({r.x + x, r.y}, r.h, ell, style, opacity_mul(color))
+}
+
+// Runs drawjoy (or raw GL) drawing in r at this point of the paint order.
+// Coordinates inside are window pixels; the scissor is set to r.
+draw_custom :: proc(r: Rect, callback: proc(r: Rect, data: rawptr), data: rawptr = nil) {
+	push_callback(r, callback, data)
+}
