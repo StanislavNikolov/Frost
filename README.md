@@ -181,33 +181,27 @@ Commands: `wait N`, `move x y`, `click`, `dclick`, `rclick`, `down`, `up`,
 (the real window via screencapture), `perf label` (prints frame stats),
 `stats`, `quit`.
 
-## What frost needed from glass
+## What frost uses from glass
 
-These were added to glass (in `034-glass`, uncommitted) for frost and are
-useful to any glass app:
+glass was reworked alongside frost (in `034-glass`), and frost
+sits on it directly, with no platform code of its own for input or windows:
 
-1. **Press and release counts and click counts** on `Pointer` (`presses`,
-   `releases`, `clicks`), so a quick tap whose down and up both land between
-   two frames is still a click, and double clicks follow the OS setting.
-2. **Home, End, Page Up, Page Down** in `glass.Key`.
-3. **Modifiers on each key event** (`Text_Event.modifiers`), so ⌘C is still
-   ⌘C if ⌘ is released before the frame that handles it.
-4. **Focus tracking on macOS** (`Window.focused` was never set there).
-5. **`clipboard_set` / `clipboard_get`** and **`set_cursor_shape`**.
-6. **`pause_when_idle` + `request_frame(w, after)`**: the display link stops
-   once on_render keeps returning false, and input or `request_frame` wakes
-   it. A frost app that is not animating uses 0% CPU (it was ~5% before, all
-   of it display link wake ups). On Windows the loop waits for input or the
-   next requested frame instead of a 50 ms tick.
-7. **`msaa_samples`** (frost uses 0: ~50 MB less GPU memory on a big
-   retina window) and macOS now honours `depth_bits` / `stencil_bits` too.
-8. **`set_unified_titlebar`, `titlebar_inset`, `start_window_drag`,
-   `zoom_window`** for apps that draw their own title bar.
-9. **`accept_first_mouse`**, and glass activates the app on launch so the
-   window does not open behind the terminal.
+1. **`w.events`**: everything that happened since the last frame, in order,
+   each with its position and modifiers. A tap whose press and release both
+   land between two frames is still a click, ⌘C is still ⌘C if ⌘ is let go
+   early, and double clicks follow the OS setting.
+2. **Text separate from keys.** `Text` events carry what was typed after the
+   keyboard layout, dead keys (⌥E then E gives é) and input methods.
+3. **Frames on demand.** glass calls the frame proc when there is input;
+   frost asks for more with `request_frame` while something animates or a
+   timer is due. Nothing runs otherwise: 0% CPU when idle.
+4. **`hit_test`** for the unified title bar: frost answers "caption" where
+   the app declared a `window_drag_region` and drew no widget, and glass does
+   what the real title bar would (drag, and the user's double-click action).
+5. **`Window_Options`** (no depth buffer, no MSAA, unified title bar),
+   **`w.cursor`**, **`w.window_controls`**, and the clipboard.
 
-frost has no platform hooks of its own any more; `platform_darwin.odin` only
-holds the `winshot` helper for scripted screenshots.
+`platform_darwin.odin` only holds the `winshot` helper for scripted screenshots.
 
 Still open: a unified title bar and window dragging on Windows, the real
 browser clipboard on the web, and moving `render.odin` / `font.odin` into

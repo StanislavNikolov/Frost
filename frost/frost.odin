@@ -185,9 +185,7 @@ Context :: struct {
 	text_input:     [dynamic]u8,
 	mouse_bias:     [2]f32,
 	window_focused: bool,
-	pending_text:   [dynamic]glass.Text_Event,
 	prev_buttons:   [3]bool,
-	prev_keys:      [256]bool,
 	prev_size:      [2]f32,
 	prev_theme:     glass.Theme,
 
@@ -212,7 +210,8 @@ Context :: struct {
 	last_id:        ID,
 	last_rect:      Rect,
 	last_hovered:   bool,
-	drag_region:    bool,
+	drag_rects:     [dynamic]Rect, // this frame's window_drag_region calls
+	drag_prev:      [dynamic]Rect,
 
 	// IDs and state
 	id_stack:       [dynamic]ID,
@@ -268,19 +267,10 @@ run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, 
 	ctx.wake_at = math.F64_MAX
 	init_keymap()
 	script_init()
-	glass.depth_bits = 0
-	glass.stencil_bits = 0
-	glass.msaa_samples = 0          // shapes and text are antialiased in the shader
-	glass.pause_when_idle = true    // no frames while nothing changes; see schedule_next
-	glass.accept_first_mouse = true // a click on an inactive window still lands
-	ctx.window = glass.create_window(_setup, _render, title, width, height)
-	ctx.window.on_text_event = proc(e: glass.Text_Event) {
-		append(&ctx.pending_text, e)
-	}
-	if unified_titlebar {
-		glass.set_unified_titlebar(ctx.window, true)
-		ctx.unified_titlebar = true
-	}
+	ctx.unified_titlebar = unified_titlebar
+	// No depth buffer and no MSAA: shapes and text are antialiased in the shader.
+	ctx.window = glass.create_window(_setup, _render, {title = title, size = {width, height}, unified_titlebar = unified_titlebar})
+	ctx.window.hit_test = window_hit_test
 	glass.run()
 }
 
@@ -338,9 +328,9 @@ _render :: proc() -> bool {
 	return true
 }
 
-// glass stops calling us once we stop drawing, so ask for the next frame
-// whenever something is due: an animation (now) or a timer (caret blink,
-// tooltip delay, toast expiry).
+// glass calls us when there is input. Anything else that needs a frame has
+// to be asked for: an animation (now) or a timer (caret blink, tooltip
+// delay, toast expiry).
 @(private)
 schedule_next :: proc() {
 	if ctx.redraw || ctx.script.active {
@@ -406,55 +396,72 @@ gather_input :: proc() -> (changed: bool) {
 	ctx.mouse = w.pointer.pos / s
 	if ctx.mouse != ctx.mouse_prev do changed = true
 
-	ctx.mods = {}
-	if w.key_down[glass.Key.shift]       do ctx.mods += {.Shift}
-	if w.key_down[glass.Key.control]     do ctx.mods += {.Ctrl}
-	if w.key_down[glass.Key.alt]         do ctx.mods += {.Alt}
-	if w.key_down[glass.Key.windows_key] do ctx.mods += {.Cmd}
-	if w.key_down != ctx.prev_keys do changed = true
-	ctx.prev_keys = w.key_down
+	mods_of :: proc(m: glass.Modifiers) -> (mods: Mods) {
+		if .Shift in m   do mods += {.Shift}
+		if .Control in m do mods += {.Ctrl}
+		if .Alt in m     do mods += {.Alt}
+		if .Super in m   do mods += {.Cmd}
+		return
+	}
+	ctx.mods = mods_of(w.modifiers)
 
-	// Mouse buttons. glass counts presses and releases, so a tap-to-click
-	// that starts and ends between two frames still is a click.
+	// Everything that happened since the last frame, in order. A tap that
+	// starts and ends between two frames is still a press and a release.
+	if len(w.events) > 0 do changed = true
+	ctx.mouse_pressed, ctx.mouse_released = {}, {}
+	clear(&ctx.keys)
+	clear(&ctx.text_input)
+	for e in w.events {
+		#partial switch e.kind {
+		case .Pointer_Down:
+			if e.pointer != w.pointer.id do continue // frost follows one pointer; other fingers are ignored
+			if e.button >= len(ctx.mouse_pressed) do continue
+			ctx.mouse_pressed[e.button] = true
+			if e.button == 0 {
+				ctx.press_pos = e.pos / s
+				ctx.click_count = max(e.clicks, 1)
+			}
+		case .Pointer_Up:
+			if e.pointer != w.pointer.id do continue
+			if e.button < len(ctx.mouse_released) do ctx.mouse_released[e.button] = true
+		case .Key_Down:
+			// With the modifiers as they were when the key went down.
+			if k := key_map[u8(e.key)]; k != .None {
+				append(&ctx.keys, Key_Event{key = k, mods = mods_of(e.modifiers), repeat = e.repeat})
+			}
+		case .Text:
+			buf, n := encode_rune(e.char)
+			append(&ctx.text_input, ..buf[:n])
+		}
+	}
 	for b in 0..<3 {
-		ctx.mouse_pressed[b] = w.pointer.presses[b] > 0
-		ctx.mouse_released[b] = w.pointer.releases[b] > 0
 		ctx.mouse_down[b] = w.pointer.buttons[b]
-		if ctx.mouse_pressed[b] || ctx.mouse_released[b] || ctx.mouse_down[b] != ctx.prev_buttons[b] do changed = true
+		if ctx.mouse_down[b] != ctx.prev_buttons[b] do changed = true
 		ctx.prev_buttons[b] = ctx.mouse_down[b]
 	}
-	if ctx.mouse_pressed[0] {
-		ctx.press_pos = ctx.mouse
-		ctx.click_count = max(w.pointer.clicks, 1)
-	}
-	if ctx.unified_titlebar do ctx.titlebar_inset = glass.titlebar_inset(w) / s
+
+	// With a unified title bar the system's window buttons sit on our content.
+	ctx.titlebar_inset = 0
+	if c := w.window_controls; c[2] > 0 do ctx.titlebar_inset = {(c[0] + c[2]) / s + 12, w.titlebar.y / s}
 
 	// Scrolling: precise (touchpad) deltas are in pixels already, wheel
 	// notches are converted to a few lines' worth.
 	ctx.scroll_px = w.pointer.scroll_pixels / s + w.pointer.scroll_lines * 40
 	if ctx.scroll_px != 0 do changed = true
-
-	clear(&ctx.keys)
-	clear(&ctx.text_input)
-	for e in ctx.pending_text {
-		changed = true
-		if !e.down do continue
-		// The modifiers as they were when the key went down, not as they are now.
-		mods: Mods
-		if .Shift in e.modifiers   do mods += {.Shift}
-		if .Control in e.modifiers do mods += {.Ctrl}
-		if .Alt in e.modifiers     do mods += {.Alt}
-		if .Super in e.modifiers   do mods += {.Cmd}
-		k := key_map[u8(e.simple_key)]
-		if k != .None do append(&ctx.keys, Key_Event{key = k, mods = mods, repeat = e.is_repeat})
-		r := e.language_rune
-		if r >= 32 && r != 127 && .Cmd not_in mods && .Ctrl not_in mods {
-			buf, n := encode_rune(r)
-			append(&ctx.text_input, ..buf[:n])
-		}
-	}
-	clear(&ctx.pending_text)
 	return
+}
+
+// glass asks this on a press: is that spot ours, or does it move the window?
+// It is title bar where the app declared a window_drag_region and no widget
+// was drawn on top of it.
+@(private)
+window_hit_test :: proc(pos: [2]f32) -> glass.Hit {
+	p := pos / ctx.scale
+	in_region := false
+	for r in ctx.drag_prev do if contains(r, p) do in_region = true
+	if !in_region || ctx.script.active do return .Client
+	for h in ctx.hits_prev do if contains(h.rect, p) do return .Client
+	return .Caption
 }
 
 @(private)
@@ -513,7 +520,6 @@ begin_frame :: proc() {
 	ctx.cursor = .Arrow
 	ctx.opacity = 1
 	ctx.mouse_bias = 0
-	ctx.drag_region = false
 
 	renderer_begin(w.size)
 	clear(&ctx.clips)
@@ -581,14 +587,10 @@ end_frame :: proc() {
 	if ctx.active != 0 && !ctx.active_seen do ctx.active = 0
 	if ctx.focus != 0 && !ctx.focus_seen do ctx.focus = 0
 
-	// A press nobody claimed takes focus away, and may move the window.
-	if ctx.mouse_pressed[0] && !ctx.press_claimed {
-		ctx.focus = 0
-		if ctx.drag_region && ctx.hot == 0 {
-			if ctx.click_count == 2 do glass.zoom_window(ctx.window)
-			else do glass.start_window_drag(ctx.window)
-		}
-	}
+	// A press nobody claimed takes focus away.
+	if ctx.mouse_pressed[0] && !ctx.press_claimed do ctx.focus = 0
+	ctx.drag_rects, ctx.drag_prev = ctx.drag_prev, ctx.drag_rects
+	clear(&ctx.drag_rects)
 
 	// Tab / Shift+Tab move keyboard focus between focusable widgets.
 	for &e in ctx.keys {
@@ -628,8 +630,8 @@ end_frame :: proc() {
 	if ctx.active != 0 && new_hot != ctx.active do new_hot = 0
 	if new_hot != ctx.hot do ctx.redraw = true
 
-	shapes := [Cursor]glass.Cursor_Shape{.Arrow = .Arrow, .Text = .IBeam, .Hand = .Pointing_Hand, .Resize_H = .Resize_Left_Right, .Resize_V = .Resize_Up_Down}
-	glass.set_cursor_shape(ctx.window, shapes[ctx.cursor])
+	shapes := [Cursor]glass.Cursor{.Arrow = .Arrow, .Text = .IBeam, .Hand = .Pointing_Hand, .Resize_H = .Resize_Horizontal, .Resize_V = .Resize_Vertical}
+	ctx.window.cursor = shapes[ctx.cursor]
 
 	if F.overflowed {
 		F.overflowed = false
@@ -788,7 +790,7 @@ set_cursor :: proc(c: Cursor) { ctx.cursor = c }
 // and double clicks zoom it: for apps that draw their own title bar.
 window_drag_region :: proc(r: Maybe(Rect) = nil) {
 	area := intersect(r.? or_else cur().outer, clip_rect())
-	if contains(area, mouse_pos()) do ctx.drag_region = true
+	if area.w > 0 && area.h > 0 do append(&ctx.drag_rects, area)
 }
 
 // ---------------------------------------------------------------------------
