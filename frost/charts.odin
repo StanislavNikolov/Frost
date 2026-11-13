@@ -121,7 +121,7 @@ line_chart :: proc(series: []Chart_Series, x_labels: []string = nil, h: f32 = 22
 	res := interact(id, plot)
 	hover := -1
 	if res.hovered {
-		hover = clamp(int(math.round((mouse_pos().x - plot.x) / dx)), 0, n - 1)
+		hover = clamp(int(math.round((ctx.mouse.x - plot.x) / dx)), 0, n - 1)
 	}
 	hx := anim(id, 0, plot.x + f32(max(hover, 0)) * dx, 30)
 	ha := anim(id, 1, 1 if hover >= 0 else 0, 20)
@@ -157,8 +157,8 @@ line_chart :: proc(series: []Chart_Series, x_labels: []string = nil, h: f32 = 22
 		th := 30 + f32(len(series)) * 20
 		tx := hx + 14
 		if tx + w > r.x + r.w do tx = hx - 14 - w
-		ty := clamp(mouse_pos().y - th / 2, plot.y, plot.y + plot.h - th)
-		tr := offset_rect({math.round(tx), math.round(ty), w, th}, ctx.mouse_bias)
+		ty := clamp(ctx.mouse.y - th / 2, plot.y, plot.y + plot.h - th)
+		tr := Rect{math.round(tx), math.round(ty), w, th}
 		ctx.opacity = ha
 		draw_elevation(tr, 8, 2)
 		draw_box(tr, t.raised, 8, 1, t.border_strong)
@@ -177,7 +177,6 @@ line_chart :: proc(series: []Chart_Series, x_labels: []string = nil, h: f32 = 22
 // Vertical bars with rounded tops. Hovering a bar shows its value.
 bar_chart :: proc(values: []f32, labels: []string = nil, color: Color = {}, h: f32 = 200, highlight := -1, loc := #caller_location) {
 	t := &ctx.theme
-	id := make_id(loc)
 	r := place({200, h}, FILL)
 	n := len(values)
 	if n == 0 do return
@@ -246,7 +245,7 @@ donut :: proc(values: []f32, names: []string = nil, colors: []Color = nil, size:
 	for v in values do total += v
 	if total <= 0 do return
 	res := interact(id, r)
-	m := mouse_pos() - c
+	m := ctx.mouse - c
 	md := math.sqrt(m.x * m.x + m.y * m.y)
 	ma := math.atan2(m.y, m.x) + math.PI / 2
 	if ma < 0 do ma += 2 * math.PI

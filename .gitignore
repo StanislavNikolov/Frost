@@ -3,6 +3,7 @@ shots/
 *.dSYM
 # stray builds from running odin build inside an example
 examples/*/hello
+examples/*/tutorial
 examples/*/gallery
 examples/*/chat
 examples/*/dashboard

@@ -118,7 +118,7 @@ edit_text :: proc(id: ID, b: ^strings.Builder, caret, anchor: ^int, multiline: b
 		anchor^ = caret^
 	}
 
-	if t := typed_text(); len(t) > 0 {
+	if t := string(ctx.text_input[:]); len(t) > 0 {
 		text := t
 		if !multiline {
 			text, _ = strings.replace_all(t, "\n", " ", context.temp_allocator)
@@ -129,43 +129,43 @@ edit_text :: proc(id: ID, b: ^strings.Builder, caret, anchor: ^int, multiline: b
 	}
 
 	for &e in ctx.keys {
-		if e.consumed do continue
+		if e.key == .none do continue // consumed
 		s = strings.to_string(b^)
 		lo, hi = min(caret^, anchor^), max(caret^, anchor^)
-		shift := .Shift in e.mods
-		word := .Alt in e.mods if ODIN_OS == .Darwin else .Ctrl in e.mods
-		line := .Cmd in e.mods if ODIN_OS == .Darwin else false
-		primary := PRIMARY in e.mods && .Alt not_in e.mods
+		shift := .Shift in e.modifiers
+		word := .Alt in e.modifiers if ODIN_OS == .Darwin else .Control in e.modifiers
+		line := .Super in e.modifiers if ODIN_OS == .Darwin else false
+		primary := PRIMARY in e.modifiers && .Alt not_in e.modifiers
 		target := -1
 		handled := true
 		#partial switch e.key {
-		case .Left:
+		case .arrow_left:
 			if lo != hi && !shift && !word && !line do target = lo
 			else if line do target = line_start(s, caret^)
 			else if word do target = word_left(s, caret^)
 			else do target = prev_rune(s, caret^)
-		case .Right:
+		case .arrow_right:
 			if lo != hi && !shift && !word && !line do target = hi
 			else if line do target = line_end(s, caret^)
 			else if word do target = word_right(s, caret^)
 			else do target = next_rune(s, caret^)
-		case .Home:
+		case .home:
 			target = 0 if primary || !multiline else line_start(s, caret^)
-		case .End:
+		case .end:
 			target = len(s) if primary || !multiline else line_end(s, caret^)
-		case .Up, .Down:
-			dir := -1 if e.key == .Up else 1
+		case .arrow_up, .arrow_down:
+			dir := -1 if e.key == .arrow_up else 1
 			if line || !multiline {
 				target = 0 if dir < 0 else len(s)
 			} else if vertical != nil {
 				target = vertical(caret^, dir, vdata)
 			}
-		case .Page_Up, .Page_Down:
+		case .page_up, .page_down:
 			if vertical != nil && multiline {
 				target = caret^
-				for _ in 0..<12 do target = vertical(target, -1 if e.key == .Page_Up else 1, vdata)
+				for _ in 0..<12 do target = vertical(target, -1 if e.key == .page_up else 1, vdata)
 			} else do handled = false
-		case .Backspace:
+		case .backspace:
 			if lo == hi {
 				if line do lo = line_start(s, caret^)
 				else if word do lo = word_left(s, caret^)
@@ -178,7 +178,7 @@ edit_text :: proc(id: ID, b: ^strings.Builder, caret, anchor: ^int, multiline: b
 				flags += {.Changed}
 			}
 			moved = true
-		case .Delete:
+		case .delete:
 			if lo == hi do hi = word_right(s, caret^) if word else next_rune(s, caret^)
 			if lo != hi {
 				push_undo(id, b, caret^, anchor^, false)
@@ -187,7 +187,7 @@ edit_text :: proc(id: ID, b: ^strings.Builder, caret, anchor: ^int, multiline: b
 				flags += {.Changed}
 			}
 			moved = true
-		case .Enter:
+		case .enter:
 			if multiline && !(submit_on_enter && !shift) {
 				insert(id, b, caret, anchor, "\n", false)
 				flags += {.Changed}
@@ -231,14 +231,14 @@ edit_text :: proc(id: ID, b: ^strings.Builder, caret, anchor: ^int, multiline: b
 			if !shift do anchor^ = target
 			moved = true
 		}
-		if handled do e.consumed = true
+		if handled do consume(&e)
 	}
 	return
 }
 
 @(private)
 caret_visible :: proc(st: ^State) -> bool {
-	if !ctx.window_focused do return false
+	if !ctx.window.focused do return false
 	t := ctx.time - f64(st.f[2])
 	phase := math.mod(t, 1.06)
 	wake_after(0.53 - phase if phase < 0.53 else 1.06 - phase)
@@ -269,8 +269,8 @@ text_box :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, icon := 
 		st.i[0], st.i[1] = len(b.buf), 0
 	}
 	r := place({180, h if h > 0 else t.control_h}, w, AUTO, true)
-	res := interact(id, r, {.Focusable})
-	if res.hovered || res.down do set_cursor(.Text)
+	res := interact(id, r, true)
+	if res.hovered || res.down do set_cursor(.IBeam)
 	caret, anchor := &st.i[0], &st.i[1]
 	style := text_style(.Body)
 
@@ -297,7 +297,7 @@ text_box :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, icon := 
 	}
 
 	if res.pressed {
-		x := mouse_pos().x - inner.x + st.f[0]
+		x := ctx.mouse.x - inner.x + st.f[0]
 		hit := from_shown(s, text_index_at(shown, style, x), password)
 		if res.double {
 			anchor^, caret^ = word_left(s, hit), word_right(s, hit)
@@ -309,7 +309,7 @@ text_box :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, icon := 
 		}
 		st.f[2] = f32(ctx.time)
 	} else if res.down && ctx.click_count < 2 {
-		x := mouse_pos().x - inner.x + st.f[0]
+		x := ctx.mouse.x - inner.x + st.f[0]
 		caret^ = from_shown(s, text_index_at(shown, style, x), password)
 	}
 
@@ -409,8 +409,8 @@ text_area :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, min_h: 
 	r := Rect{probe.x, probe.y, probe.w, h}
 	child_done(l, r)
 
-	res := interact(id, r, {.Focusable})
-	if res.hovered || res.down do set_cursor(.Text)
+	res := interact(id, r, true)
+	if res.hovered || res.down do set_cursor(.IBeam)
 	scroll := &st.f[0]
 	inner := Rect{r.x + padx, r.y + pady - scroll^, inner_w, content_h}
 
@@ -422,7 +422,7 @@ text_area :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, min_h: 
 	}
 
 	if res.pressed {
-		hit := hit_at(&area, inner, mouse_pos())
+		hit := hit_at(&area, inner, ctx.mouse)
 		if res.double {
 			anchor^, caret^ = word_left(area.text, hit), word_right(area.text, hit)
 		} else if ctx.click_count >= 3 {
@@ -433,7 +433,7 @@ text_area :: proc(b: ^strings.Builder, placeholder := "", w: f32 = FILL, min_h: 
 		}
 		st.f[2] = f32(ctx.time)
 	} else if res.down && ctx.click_count < 2 {
-		caret^ = hit_at(&area, inner, mouse_pos())
+		caret^ = hit_at(&area, inner, ctx.mouse)
 	}
 
 	if res.focused {

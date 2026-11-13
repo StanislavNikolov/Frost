@@ -118,7 +118,7 @@ collect_files :: proc(dir: string, depth: int) {
 	if err != nil do return
 	for fi in infos {
 		if skip(fi.name) do continue
-		// Join rather than use fullpath, which resolves symlinks (glass/, drawjoy/).
+		// Join rather than use fullpath, which resolves symlinks (glass/).
 		path, _ := filepath.join({dir, fi.name})
 		if fi.type == .Directory || fi.type == .Symlink && os.is_dir(path) {
 			collect_files(path, depth + 1)
@@ -348,8 +348,8 @@ status_bar :: proc() {
 editor :: proc(d: ^Doc) {
 	t := &ui.ctx.theme
 	r := ui.place({0, 0}, ui.FILL, ui.FILL)
-	res := ui.interact(d.id, r, {.Focusable})
-	if res.hovered || res.down do ui.set_cursor(.Text)
+	res := ui.interact(d.id, r, true)
+	if res.hovered || res.down do ui.set_cursor(.IBeam)
 
 	cw := ui.measure_text("0", CODE)
 	digits := len(fmt.tprint(len(d.lines)))
@@ -362,7 +362,7 @@ editor :: proc(d: ^Doc) {
 		return d.lines[ln] + ui.text_index_at(line_text(d, ln), CODE, p.x - tx)
 	}
 	if res.pressed {
-		h := hit(d, r, tx, ui.mouse_pos())
+		h := hit(d, r, tx, ui.ctx.mouse)
 		if res.double {
 			s := strings.to_string(d.text)
 			d.anchor, d.caret = ui.word_left(s, h), ui.word_right(s, h)
@@ -371,12 +371,12 @@ editor :: proc(d: ^Doc) {
 			if .Shift not_in ui.ctx.mods do d.anchor = h
 		}
 	} else if res.down && ui.ctx.click_count < 2 {
-		d.caret = hit(d, r, tx, ui.mouse_pos())
+		d.caret = hit(d, r, tx, ui.ctx.mouse)
 		d.follow = true
 	}
 
 	if res.focused {
-		if ui.key_pressed(.Tab) {
+		if ui.key_pressed(.tab) {
 			insert(d, "\t")
 		}
 		vertical :: proc(i: int, dir: int, data: rawptr) -> int {
@@ -390,11 +390,11 @@ editor :: proc(d: ^Doc) {
 		flags, moved := ui.edit_text(d.id, &d.text, &d.caret, &d.anchor, true, false, vertical, d)
 		if .Changed in flags { d.dirty = true; reindex(d) }
 		if moved || .Changed in flags do d.follow = true
-		if find_open && ui.key_pressed(.Escape) do find_open = false
+		if find_open && ui.key_pressed(.escape) do find_open = false
 	}
 
 	// wheel and keeping the caret in view
-	if ui.contains(r, ui.mouse_pos()) && ui.ctx.scroll_px.y != 0 && ui.ctx.hot_layer == .Base {
+	if ui.contains(r, ui.ctx.mouse) && ui.ctx.scroll_px.y != 0 && ui.ctx.hot_layer == .Base {
 		d.scroll -= ui.ctx.scroll_px.y
 		d.follow = false
 	}
@@ -490,7 +490,7 @@ find_bar :: proc(d: ^Doc, r: ui.Rect) {
 			if j < 0 { j = strings.index(s, q); from = 0 }
 			if j >= 0 { d.anchor = from + j; d.caret = from + j + len(q); d.follow = true }
 		}
-		if ui.icon_button(.Close, "Close  Esc", size = 28) || ui.key_pressed(.Escape) {
+		if ui.icon_button(.Close, "Close  Esc", size = 28) || ui.key_pressed(.escape) {
 			find_open = false
 			ui.focus(d.id)
 		}
@@ -503,8 +503,8 @@ find_bar :: proc(d: ^Doc, r: ui.Rect) {
 palette_ui :: proc() {
 	t := &ui.ctx.theme
 	if ui.modal(&palette, "", 620, top = 70, pad = 8) {
-		if ui.key_pressed(.Down) do palette_i += 1
-		if ui.key_pressed(.Up) do palette_i = max(palette_i - 1, 0)
+		if ui.key_pressed(.arrow_down) do palette_i += 1
+		if ui.key_pressed(.arrow_up) do palette_i = max(palette_i - 1, 0)
 		res := ui.text_box(&palette_q, "Search files by name…", icon = .Search, autofocus = true, h = 38)
 		q := strings.to_lower(strings.to_string(palette_q), context.temp_allocator)
 		Hit :: struct { path: string, score: int }

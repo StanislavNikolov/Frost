@@ -1,8 +1,7 @@
 # frost
 
-An immediate mode UI toolkit for Odin, built on [glass](../034-glass) (windows,
-input, GL context) and [drawjoy](../042-drawjoy) (GL helpers, shader cache,
-textures). Prototype, macOS first.
+An immediate mode UI toolkit for Odin, on [glass](../034-glass) (window, input,
+GL context) and OpenGL. Prototype; only macOS has been run.
 
 ```odin
 package hello
@@ -27,8 +26,8 @@ frame :: proc() {
 }
 ```
 
-No IDs, no retained widget objects, no callbacks: the UI is just code that runs
-when something changes.
+No IDs, no widget objects, no callbacks: the UI is code that runs when
+something changes.
 
 | | |
 |---|---|
@@ -39,187 +38,162 @@ when something changes.
 ## Build and run
 
 ```bash
-./build.sh            # optimized builds of every example into bin/
-./build.sh -debug
+./build.sh
 ```
 
-```bash
-bin/gallery           # every widget, light/dark, accent colors
-bin/chat              # Slack-style chat: channels, DMs, reactions, typing, composer
-bin/dashboard         # analytics: KPIs, live chart, charts, 10k-row table
-bin/editor .          # code editor: tree, tabs, highlighting, find, ⌘P palette
-bin/hello
-```
+Builds every example into `bin/` (pass `-debug` for debug builds):
 
-`glass/` and `drawjoy/` are symlinks to `../034-glass/glass` and
-`../042-drawjoy/drawjoy`, the same way jed uses them. drawjoy is unchanged;
-glass gained the features listed under "What frost needed from glass".
+| | |
+|---|---|
+| `bin/tutorial` | Start here: twelve lessons, each with its code next to the live result |
+| `bin/gallery` | Every widget, light and dark, accent colors |
+| `bin/chat` | Channels, messages, reactions, composer |
+| `bin/dashboard` | KPIs, charts, a 10,000-row table |
+| `bin/editor .` | Code editor: tree, tabs, highlighting, find, ⌘P palette |
+| `bin/hello` | The program above |
 
-## What's in it
-
-**Layout**: `panel` (docked sidebars/toolbars/status bars, optionally
-resizable), `column`, `row`, `grid` (equal-height cards per row), `center`,
-`scroll` (overlay scrollbar, stick-to-bottom, `visible_rows` virtualization),
-`card`, `box` (hoverable/clickable container sized to its content, optionally
-lazy), `at` (floating), `spacer`, `space`, `separator`.
-
-**Widgets**: `text`/`label`/`heading`/`title`/`paragraph` (wrapped),
-`button` (primary, default, ghost, subtle, danger, with icons),
-`icon_button`, `link`, `checkbox`, `radio`, `toggle`, `slider`/`slider_int`,
-`progress` (determinate and indeterminate), `spinner`, `text_box` (password,
-icon, placeholder), `text_area` (wrapping, auto-growing, submit on Enter),
-`dropdown`, `menu`/`menu_item`/`menu_separator`, `context_menu`, `tooltip`,
-`tabs` (underline, segmented, pills), `nav_item`, `section`, `collapsing`,
-`tree_item`, `badge`, `avatar`, `status_dot`, `kbd`, `divider_label`,
-`modal`, `toast`, `table`/`table_row`/`cell`/`cell_badge`.
-
-**Charts**: `line_chart` (smooth monotone curves, gradient area, hover
-crosshair with tooltip), `bar_chart`, `donut`, `sparkline`, `legend`,
-`metric` (KPI tile).
-
-**Text editing** (`text_box`, `text_area`, and `edit_text` for custom
-editors like the code editor): selection with mouse and keyboard, word and
-line movement (⌥/⌘ + arrows, Home/End/PgUp/PgDn), double/triple click,
-clipboard, undo/redo with typing coalesced, I-beam cursor, blinking caret.
-
-**Everywhere**: light and dark themes that follow the OS (or are forced),
-a custom accent color, ~60 vector icons, keyboard focus with Tab/Shift+Tab
-and focus rings, short eased hover/press/toggle animations, HiDPI, and a
-unified macOS title bar (`unified_titlebar = true`) with window dragging
-and double-click-to-zoom from your own top bar.
+`glass/` is a symlink to `../034-glass/glass`. It is the only dependency.
 
 ## How it works
 
-**Renderer** (`render.odin`). Every shape is one instance of a 4-vertex
-strip, evaluated as a signed distance field in a single shader: rounded rects
-with per-corner radii, borders and vertical gradients, Gaussian box shadows
-(Evan Wallace's closed form), round-capped line segments for icons and
-charts, glyphs, images with rounded corners, and plain triangles. A frame is
-one buffer upload and usually **one draw call**. Shapes are anti-aliased
-analytically, so they look the same at 1x and 2x and need no MSAA. It knows
-nothing about widgets; it is written to be moved into drawjoy as-is.
+- **One pass over your code.** Widgets are placed as they are declared.
+  What is only known at the end of a container (its height, the room left
+  for a `spacer`, the tallest card in a grid row) is remembered. If a pass
+  assumed wrong, the frame is declared again, with input already handled,
+  before anything is shown. So your frame proc may run more than once per
+  frame drawn.
+- **IDs come from the call site** plus a per-container counter, so loops and
+  helper procs need none. `ui.scope(key)` gives items of a reorderable list a
+  stable identity.
+- **Hit testing uses the frame on screen.** The topmost rect under the mouse
+  is hot; popups, dialogs and tooltips live in higher layers and win.
+- **State by ID.** Scroll offsets, open flags, animations and carets live in
+  a map from ID to a small struct, freed after five minutes unused.
+- **Idle is idle.** A frame runs on input, while an animation moves, when a
+  `wake_after` timer fires, or after `request_redraw`.
+- **Rendering** (`render.odin`): every shape is one instance of a 4-vertex
+  strip, evaluated as a signed distance field in one shader. A frame is one
+  buffer upload and one draw call, with no MSAA.
+- **Text** (`font.odin`): glyphs are rasterized on demand into an atlas at
+  the physical pixel size. Core Text supplies glyphs and metrics on macOS;
+  stb_truetype elsewhere, with synthesized weights.
+- **Theme** (`theme.odin`): one struct of colors and metrics, light and
+  dark, following the OS unless forced.
 
-**Text** (`font.odin`, `font_darwin.odin`). Glyphs are rasterized on demand
-into a 2048² atlas, per physical pixel size, at a third of a pixel horizontal
-precision. On macOS Core Text supplies the glyphs and metrics, so text is the
-real system font: true Medium/Semibold/Bold, the optical size and tracking
-Apple designed for each point size (headings get the Display cut), kerning,
-and SF Mono at its regular weight. frost keeps its own layout and caches;
-Core Text is asked once per glyph and once per letter pair, and the widths
-match `CTLine` exactly. Elsewhere stb_truetype draws the system font and
-heavier weights are synthesized. Fallback fonts (symbols, CJK) load the first
-time a glyph is missing. Blending is in sRGB space like a browser, so colors
-match their hex codes, with a luminance-dependent coverage curve so
-light-on-dark text does not look thin.
+| File | Holds |
+|---|---|
+| `frost.odin` | Frame loop, input, IDs, state, interaction, layout, script runner |
+| `widgets.odin`, `containers.odin`, `text_edit.odin`, `charts.odin` | The widgets, built on the public procs below |
+| `draw.odin`, `icons.odin` | Drawing in logical pixels |
+| `render.odin`, `font*.odin`, `theme.odin` | Renderer, text, colors |
 
-**Look** (`theme.odin`, `draw.odin`). A theme is one struct of colors and
-metrics. Borders are translucent and one physical pixel wide at any scale
-(a 1 unit border or rule is a hairline), so they sit quietly on any surface.
-Depth comes from `draw_elevation`: a tight contact shadow plus a wide ambient
-one. Filled buttons get a top-lit gradient and an inner rim light; inputs are
-flat wells with an accent halo on focus; selection in lists is a neutral wash
-with the accent kept for the icon.
+Frame times were 0.2–0.4 ms for the examples (Apple Silicon, 2x display),
+measured before the layout rewrite and not re-measured since. `F12` shows
+frame time and primitive, glyph and widget counts.
 
-**Layout is single pass, with no frame of lag.** Widgets are placed as they
-are declared. Things only known at the end of a container (its height, where
-a `spacer` pushes the rest of a row, centering) are resolved by patching or
-translating the primitives and hit rects that were already emitted. That is
-how cards size to their content, rows can right-align things, and cards in a
-grid row get equal heights, in the same frame.
+## Scripted testing
 
-**Hit testing uses the previous frame's final rects.** At the start of a frame
-the topmost widget under the mouse becomes `hot`, so hover and clicks always
-land on what was actually on screen. Popups, menus, dialogs and tooltips live
-in higher layers and win automatically. If what is under the mouse changed
-during a frame, another frame is drawn right away.
-
-**IDs come from the call site** (`#caller_location`) plus a per-container
-occurrence counter, so loops and helper procs need no manual IDs. For
-reorderable lists, `ui.scope(key)` gives items a stable identity.
-
-**Idle is idle.** A frame runs only when there was input, an animation is
-moving, a timer set with `wake_after` fires, or `request_redraw` is called.
-Animations are exponential and frame-rate independent, and they keep frames
-coming only until they settle.
-
-## Measurements
-
-Apple Silicon, 6K display at 2x scale, optimized builds, CPU time for a whole frame
-(building the UI, layout, and GL submission), mouse sweeping over everything:
-
-| App | Frame time (avg) | Primitives | Draw calls |
-|---|---|---|---|
-| gallery | 0.23 ms | 800–1380 | 1–2 |
-| chat (330 messages) | 0.33 ms | 1340 | 1 |
-| dashboard (10k orders) | 0.35 ms | 4900 | 1–2 |
-| editor (670-line file) | 0.28 ms | 950–1240 | 1 |
-
-That is well under 1% of a 120 Hz frame budget, so input-to-photon latency is
-whatever glass and the display add. The first frame after an idle period is
-drawn as soon as the input arrives, not at the next display refresh.
-
-Idle (nothing animating, mouse still): **0% CPU** for the editor and hello;
-~1% for chat, whose composer caret blinks; the dashboard's live chart and the
-gallery's spinner keep drawing because they are animating. Binaries are
-~650 KB. RSS is ~108 MB, of which ~82 MB is glass + AppKit + the GL context
-with nothing drawn.
-
-`F12` (or ⌥⌘I) toggles a live overlay with frame time, primitives, draw calls
-and glyph/widget counts.
-
-## Testing without a mouse
-
-`FROST_SCRIPT` drives any frost app with synthetic input and saves screenshots:
+`FROST_SCRIPT` drives any frost app with synthetic input:
 
 ```bash
 FROST_SCRIPT="wait 10; move 200 80; click; type Ada; key enter; shot out.png; quit" bin/hello
 ```
 
-Commands: `wait N`, `move x y`, `click`, `dclick`, `rclick`, `down`, `up`,
-`scroll dy`, `type text`, `key [cmd|ctrl|shift|alt|primary] name`,
-`theme dark|light`, `size w h`, `shot path` (GL framebuffer), `winshot path`
-(the real window via screencapture), `perf label` (prints frame stats),
-`stats`, `quit`.
-
-## What frost uses from glass
-
-glass was reworked alongside frost (in `034-glass`), and frost
-sits on it directly, with no platform code of its own for input or windows:
-
-1. **`w.events`**: everything that happened since the last frame, in order,
-   each with its position and modifiers. A tap whose press and release both
-   land between two frames is still a click, ⌘C is still ⌘C if ⌘ is let go
-   early, and double clicks follow the OS setting.
-2. **Text separate from keys.** `Text` events carry what was typed after the
-   keyboard layout, dead keys (⌥E then E gives é) and input methods.
-3. **Frames on demand.** glass calls the frame proc when there is input;
-   frost asks for more with `request_frame` while something animates or a
-   timer is due. Nothing runs otherwise: 0% CPU when idle.
-4. **`hit_test`** for the unified title bar: frost answers "caption" where
-   the app declared a `window_drag_region` and drew no widget, and glass does
-   what the real title bar would (drag, and the user's double-click action).
-5. **`Window_Options`** (no depth buffer, no MSAA, unified title bar),
-   **`w.cursor`**, **`w.window_controls`**, and the clipboard.
-
-`platform_darwin.odin` only holds the `winshot` helper for scripted screenshots.
-
-Still open: a unified title bar and window dragging on Windows, the real
-browser clipboard on the web, and moving `render.odin` / `font.odin` into
-drawjoy (a candidate replacement for its 2D batcher and font: antialiased SDF
-shapes, shadows, multiple sizes and weights, Unicode, kerning). Today frost
-uses drawjoy for `init`, the shader binary cache, `upload_texture`, and as
-the API inside `draw_custom` for mixing raw drawjoy drawing into the UI.
+Steps: `wait N` (frames), `move x y`, `click`, `dclick`, `rclick`, `down`,
+`up`, `scroll dy`, `type text`, `key [cmd|ctrl|shift|alt|primary] name`,
+`theme dark|light`, `size w h`, `shot path`, `quit`. Key names are glass's
+(`enter`, `escape`, `f12`, a letter); `left`, `right`, `up`, `down` also work.
 
 ## Known gaps
 
-- macOS is the only platform exercised. The Windows/Linux paths compile in
-  principle (fonts, stubs) but have not been run. They draw text with
-  stb_truetype, so weights there are synthesized and there is no optical
-  sizing.
-- The first frame that shows new text costs 5–15 ms while glyphs and letter
-  pairs are cached; after that frames are back under half a millisecond.
-- No IME, no right-to-left or complex script shaping, no emoji (stb has no
-  color glyphs).
-- Text edit undo is shared by whichever field is focused; the code editor
-  inherits that (switching tabs resets it).
-- Horizontal scrolling in `scroll` and the editor is not implemented.
+- Windows, Linux and the web have not been run.
+- No images and no way to mix in your own GL drawing.
+- No IME, right-to-left or complex script shaping, or emoji.
+- The first frame showing new text costs 5–15 ms while glyphs are cached.
+- Undo is shared by whichever text field is focused.
+- No horizontal scrolling.
+- No unified title bar or window dragging on Windows.
+
+## API
+
+Containers return `bool` and are used as `if ui.card() { ... }`; they close
+themselves at the end of the block. Sizes take a number, `ui.AUTO` (fit the
+content) or `ui.FILL`. Keys, modifiers and cursors are glass's types.
+
+**Running**
+
+- `run(title, frame, width, height, init, unified_titlebar)`
+- `request_redraw()`, `wake_after(seconds)`
+- `ctx`: `theme`, `theme_mode`, `accent`, `time`, `mouse`, `mods`, `size`,
+  `scroll_px`, `click_count`, `titlebar_inset`
+
+**Layout**
+
+- `column`, `row`, `grid(cols)`, `center`
+- `panel(side, size, resizable)`: docked sidebar, toolbar or status bar
+- `scroll(h, stick_bottom)`, `visible_rows(count, row_h)`
+- `card`, `box` (hoverable, clickable, optionally lazy), `at(rect)` (floating)
+- `box_hovered`, `box_clicked`, `box_pressed`, `box_rect`
+- `spacer`, `space(size)`, `separator`, `divider_label`
+- `remaining()`, `window_drag_region(rect)`
+
+**Text**
+
+- `text(..args, kind)`, `label`, `heading`, `title`, `muted`, `paragraph`
+- `text_box` (icon, password), `text_area` (wraps, grows, submit on Enter)
+- `badge`, `kbd`, `avatar`, `link`
+
+**Controls**
+
+- `button`, `icon_button`
+- `checkbox`, `radio`, `toggle`
+- `slider`, `slider_int`, `progress`, `spinner`
+- `tabs` (underline, segmented, pills), `segmented`
+- `dropdown`
+- `nav_item`, `section`, `collapsing`, `tree_item`
+
+**Overlays**
+
+- `menu`, `context_menu`, `menu_item`, `menu_separator`
+- `popup(id)`, `open_popup(id, anchor)`, `close_popup()`
+- `modal(&open, title)`, `toast(text, kind)`
+- `tooltip(text)`, `tooltip_at(text, rect)`
+
+**Tables and charts**
+
+- `table(columns, &sort_col, &sort_desc)`, `table_rows(count)`, `table_row`,
+  `cell`, `cell_badge`, `cell_rect`
+- `line_chart`, `bar_chart`, `donut`, `sparkline`, `legend`, `metric`
+- `nice_range`, `short_num`
+
+**Keyboard**
+
+- `key_pressed(key)`, `shortcut(key, mods)`, `consume(&event)`
+- `focus(id)`, `PRIMARY`
+
+**Writing your own widget**
+
+- `make_id(loc)`, `scope(key)`, `push_id`, `pop_id`
+- `place(size, w, h)`: a rect in the current layout
+- `interact(id, rect, focusable)`: hovered, pressed, down, clicked, right,
+  double, focused
+- `state(id)`, `anim(id, slot, target, speed)`
+- `set_cursor`, `push_clip`, `pop_clip`, `clip_rect`
+- `edit_text`, `word_left`, `word_right`: the editing core, for custom editors
+
+**Drawing**
+
+- `draw_box` (radii, border, gradient), `draw_rect`, `draw_shadow`,
+  `draw_elevation`
+- `draw_line`, `draw_polyline`, `draw_circle`, `draw_ring`, `draw_arc`,
+  `draw_triangle`
+- `draw_text`, `draw_text_in`, `draw_text_clipped`
+- `draw_icon`, `draw_avatar`, `draw_chevron`, `draw_sparkline`
+- `measure_text`, `line_height`, `text_style`, `text_color`, `wrap_text`,
+  `wrap_text_cached`, `text_index_at`, `text_x_of`
+
+**Geometry and color**
+
+- `contains`, `intersect`, `inset`, `inset_xy`, `offset_rect`
+- `rgb`, `alpha`, `mix`, `over`, `lighten`, `darken`, `contrast_text`,
+  `color_for`

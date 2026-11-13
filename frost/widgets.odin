@@ -1,6 +1,5 @@
 package frost
 
-import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -142,7 +141,7 @@ button :: proc(label: string, icon := Icon.None, style := Button_Style.Default, 
 	gap: f32 = 6 if icon != .None && label != "" else 0
 	padx: f32 = 12 if label != "" else 7
 	r := place({tw + isz + gap + 2 * padx, t.control_h}, w, h)
-	res := interact(id, r, {.Focusable} if !disabled else {})
+	res := interact(id, r, !disabled)
 	if disabled do res = {}
 	if res.hovered && !disabled do set_cursor(.Arrow)
 	hv := anim(id, 0, 1 if res.hovered || res.down else 0, 26)
@@ -157,7 +156,7 @@ button :: proc(label: string, icon := Icon.None, style := Button_Style.Default, 
 	}
 	if label != "" do draw_text_in({x, r.y, tw + 2, r.h}, label, st, fg)
 	activated := res.clicked
-	if res.focused && !disabled && (key_pressed(.Enter) || key_pressed(.Space)) do activated = true
+	if res.focused && !disabled && (key_pressed(.enter) || key_pressed(.space)) do activated = true
 	return activated && !disabled
 }
 
@@ -167,7 +166,7 @@ icon_button :: proc(icon: Icon, tip: string = "", style := Button_Style.Ghost, s
 	id := make_id(loc)
 	sz := size if size > 0 else t.control_h
 	r := place({sz, sz})
-	res := interact(id, r, {.Focusable})
+	res := interact(id, r, true)
 	hv := anim(id, 0, 1 if res.hovered || res.down || selected else 0, 26)
 	pr := anim(id, 1, 1 if res.down && res.hovered else 0, 40)
 	focus_ring(r, t.radius, res.focused)
@@ -177,7 +176,7 @@ icon_button :: proc(icon: Icon, tip: string = "", style := Button_Style.Ghost, s
 	is := math.round(sz * 0.56)
 	draw_icon(icon, {r.x + (r.w - is) / 2, r.y + (r.h - is) / 2, is, is}, fg, 1.75)
 	if tip != "" do tooltip(tip)
-	return res.clicked || (res.focused && (key_pressed(.Enter) || key_pressed(.Space)))
+	return res.clicked || (res.focused && (key_pressed(.enter) || key_pressed(.space)))
 }
 
 // Underlined clickable text.
@@ -186,7 +185,7 @@ link :: proc(label: string, loc := #caller_location) -> bool {
 	st := text_style(.Body)
 	r := place({measure_text(label, st), line_height(st)})
 	res := interact(id, r)
-	if res.hovered do set_cursor(.Hand)
+	if res.hovered do set_cursor(.Pointing_Hand)
 	c := ctx.theme.accent
 	if res.hovered do c = lighten(c, 0.15)
 	draw_text_in(r, label, st, c)
@@ -217,8 +216,8 @@ checkbox :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	tw := measure_text(label, st)
 	B :: 16
 	r := place({B + (8 + tw if label != "" else 0), max(B, line_height(st)) + 4})
-	res := interact(id, r, {.Focusable})
-	changed := res.clicked || (res.focused && key_pressed(.Space))
+	res := interact(id, r, true)
+	changed := res.clicked || (res.focused && key_pressed(.space))
 	if changed do value^ = !value^
 	on := anim(id, 0, 1 if value^ else 0, 30)
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
@@ -241,8 +240,8 @@ radio :: proc(label: string, selected: ^int, value: int, loc := #caller_location
 	tw := measure_text(label, st)
 	B :: 16
 	r := place({B + (8 + tw if label != "" else 0), max(B, line_height(st)) + 4})
-	res := interact(id, r, {.Focusable})
-	changed := (res.clicked || (res.focused && key_pressed(.Space))) && selected^ != value
+	res := interact(id, r, true)
+	changed := (res.clicked || (res.focused && key_pressed(.space))) && selected^ != value
 	if changed do selected^ = value
 	on := anim(id, 0, 1 if selected^ == value else 0, 30)
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
@@ -264,8 +263,8 @@ toggle :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	TW :: 30
 	TH :: 18
 	r := place({TW + (10 + tw if label != "" else 0), TH + 6})
-	res := interact(id, r, {.Focusable})
-	changed := res.clicked || (res.focused && key_pressed(.Space))
+	res := interact(id, r, true)
+	changed := res.clicked || (res.focused && key_pressed(.space))
 	if changed do value^ = !value^
 	on := anim(id, 0, 1 if value^ else 0, 20)
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
@@ -304,19 +303,19 @@ slider :: proc(label: string, v: ^f32, lo: f32 = 0, hi: f32 = 1, step: f32 = 0, 
 		draw_text_in(lr, fmt.tprintf(format, v^), st, t.text, .End)
 	}
 	tr := Rect{r.x, r.y + head, r.w, TRACK_H}
-	res := interact(id, tr, {.Focusable})
+	res := interact(id, tr, true)
 	old := v^
 	K :: 14
 	if res.down {
-		mx := mouse_pos().x
+		mx := ctx.mouse.x
 		f := clamp((mx - tr.x - K/2) / max(tr.w - K, 1), 0, 1)
 		v^ = lo + f * (hi - lo)
 		set_cursor(.Arrow)
 	}
 	if res.focused {
 		d := step if step > 0 else (hi - lo) / 100
-		if key_pressed(.Left) || key_pressed(.Down) do v^ -= d
-		if key_pressed(.Right) || key_pressed(.Up) do v^ += d
+		if key_pressed(.arrow_left) || key_pressed(.arrow_down) do v^ -= d
+		if key_pressed(.arrow_right) || key_pressed(.arrow_up) do v^ += d
 	}
 	if step > 0 do v^ = lo + math.round((v^ - lo) / step) * step
 	v^ = clamp(v^, min(lo, hi), max(lo, hi))
@@ -398,12 +397,6 @@ badge :: proc(s: string, color: Color = {}, solid := false) {
 	}
 }
 
-// A small dot, e.g. for online status.
-status_dot :: proc(color: Color, size: f32 = 8) {
-	r := place({size, size})
-	draw_circle({r.x + size/2, r.y + size/2}, size/2, color)
-}
-
 @(private) IDENTITY_COLORS := [?]Color{
 	{0x6E, 0x62, 0xE0, 255}, {0x3B, 0x82, 0xE8, 255}, {0x18, 0xA5, 0xB5, 255}, {0x2F, 0xA8, 0x6E, 255},
 	{0xDB, 0x95, 0x1F, 255}, {0xE3, 0x6A, 0x3A, 255}, {0xDB, 0x4F, 0x84, 255}, {0xA4, 0x58, 0xD6, 255},
@@ -464,7 +457,7 @@ Tabs_Style :: enum u8 { Underline, Segmented, Pills }
 tabs :: proc(selected: ^int, labels: []string, style := Tabs_Style.Underline, w: f32 = AUTO, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
-	push_id_raw(id)
+	push_id(id)
 	defer pop_id()
 	st := Text_Style{size = t.font_size, weight = .Medium}
 	pad: f32 = 12 if style != .Segmented else 14
@@ -640,9 +633,9 @@ dropdown :: proc(selected: ^int, options: []string, w: f32 = 200, placeholder :=
 	t := &ctx.theme
 	id := make_id(loc)
 	r := place({w if w > 0 else 160, t.control_h}, w)
-	res := interact(id, r, {.Focusable})
+	res := interact(id, r, true)
 	open := ctx.popup == id
-	if res.pressed || (res.focused && !open && (key_pressed(.Enter) || key_pressed(.Space) || key_pressed(.Down))) {
+	if res.pressed || (res.focused && !open && (key_pressed(.enter) || key_pressed(.space) || key_pressed(.arrow_down))) {
 		if open do close_popup()
 		else do open_popup(id, r)
 		open = ctx.popup == id
@@ -658,23 +651,23 @@ dropdown :: proc(selected: ^int, options: []string, w: f32 = 200, placeholder :=
 
 	changed := false
 	if popup(id, w = max(r.w, 160)) {
-		pst, _ := state(id)
+		pst := state(id)
 		hl := &pst.i[0]
-		if key_pressed(.Down) do hl^ = min(hl^ + 1, len(options) - 1)
-		if key_pressed(.Up) do hl^ = max(hl^ - 1, 0)
+		if key_pressed(.arrow_down) do hl^ = min(hl^ + 1, len(options) - 1)
+		if key_pressed(.arrow_up) do hl^ = max(hl^ - 1, 0)
 		for o, i in options {
 			if menu_item(o, checked = i == selected^, highlighted = i == hl^) {
 				selected^ = i
 				changed = true
 			}
 		}
-		if key_pressed(.Enter) && hl^ >= 0 && hl^ < len(options) {
+		if key_pressed(.enter) && hl^ >= 0 && hl^ < len(options) {
 			selected^ = hl^
 			changed = true
 			close_popup()
 		}
 	} else {
-		pst, _ := state(id)
+		pst := state(id)
 		pst.i[0] = selected^
 	}
 	return changed
@@ -682,13 +675,13 @@ dropdown :: proc(selected: ^int, options: []string, w: f32 = 200, placeholder :=
 
 // A button that opens a menu. Put menu_item()s inside:
 //	if ui.menu("File") { if ui.menu_item("Open", "⌘O") {…} }
-@(deferred_out=_end_popup)
+@(deferred_out=_end_bool)
 menu :: proc(label: string, icon := Icon.None, style := Button_Style.Ghost, w: f32 = 220, loc := #caller_location) -> bool {
 	id := make_id(loc)
 	r: Rect
 	clicked: bool
 	{
-		push_id_raw(id)
+		push_id(id)
 		defer pop_id()
 		if label == "" {
 			clicked = icon_button(icon, style = style, selected = ctx.popup == id)
@@ -705,7 +698,7 @@ menu :: proc(label: string, icon := Icon.None, style := Button_Style.Ghost, w: f
 }
 
 // Right-click menu for the widget declared just before it.
-@(deferred_out=_end_popup)
+@(deferred_out=_end_bool)
 context_menu :: proc(w: f32 = 220, loc := #caller_location) -> bool {
 	id := make_id(loc)
 	if ctx.last_hovered && ctx.mouse_pressed[1] {
@@ -766,7 +759,7 @@ tooltip :: proc(text: string) {
 
 tooltip_at :: proc(text: string, anchor: Rect) {
 	ctx.tooltip_text = strings.clone(text, context.temp_allocator)
-	ctx.tooltip_rect = offset_rect(anchor, ctx.mouse_bias)
+	ctx.tooltip_rect = anchor
 }
 
 @(private)
@@ -797,20 +790,17 @@ draw_tooltip :: proc() {
 card :: proc(pad: f32 = 16, w: f32 = FILL, h: f32 = AUTO, gap: f32 = -1, bg: Color = {}, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
-	r := container_rect(w, h, true)
-	l := push_layout(.Card, .Column, r, pad, t.gap if gap < 0 else gap, h == AUTO, id)
-	p := Patch{layer = R.layer, bg = -1, shadow = -1}
-	if !t.dark {
-		p.shadow = len(R.layers[R.layer].prims)
-		p.shadow_off = {0, 1, 0, 1}
-		draw_shadow({r.x, r.y + 1, r.w, max(r.h, 1)}, t.radius_lg, 3, {0, 0, 8, 13})
-		if len(R.layers[R.layer].prims) == p.shadow do p.shadow = -1
+	p := cur()
+	r := container_rect(w, h)
+	back := r
+	if h == AUTO {
+		// As tall as its content came out; in a grid, as the tallest card of its row.
+		back.h = state(id).f[3]
+		if p.dir == .Grid do back.h = max(back.h, grid_row(p).f[0])
 	}
-	p.bg = len(R.layers[R.layer].prims)
-	draw_box({r.x, r.y, r.w, max(r.h, 1)}, bg if bg.a > 0 else t.surface, t.radius_lg, 1, t.border)
-	if len(R.layers[R.layer].prims) == p.bg do p.bg = -1
-	l.bg = p
-	l.has_bg = true
+	if !t.dark do draw_shadow(back, t.radius_lg, 3, {0, 0, 8, 13}, {0, 1})
+	draw_box(back, bg if bg.a > 0 else t.surface, t.radius_lg, 1, t.border)
+	push_layout(.Card, .Column, r, pad, gap_or(gap), h == AUTO, id)
 	return true
 }
 
@@ -828,9 +818,9 @@ card :: proc(pad: f32 = 16, w: f32 = FILL, h: f32 = AUTO, gap: f32 = -1, bg: Col
 box :: proc(dir := Dir.Column, pad: f32 = 8, gap: f32 = -1, w: f32 = FILL, h: f32 = AUTO, bg: Color = {}, hover: Color = {}, border: Color = {}, radius: f32 = -1, selected := false, highlight := true, lazy := false, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
-	r := container_rect(w, h, true)
+	r := container_rect(w, h)
 	st, fresh := state(id)
-	hit := Rect{r.x, r.y, r.w, h if h > 0 else st.f[0]}
+	hit := Rect{r.x, r.y, r.w, h if h > 0 else st.f[3]}
 	if lazy && !fresh && hit.h > 0 {
 		c := clip_rect()
 		if hit.y + hit.h < c.y - 200 || hit.y > c.y + c.h + 200 {
@@ -839,28 +829,16 @@ box :: proc(dir := Dir.Column, pad: f32 = 8, gap: f32 = -1, w: f32 = FILL, h: f3
 		}
 	}
 	res := interact(id, hit)
-	inside := contains(intersect(hit, clip_rect()), mouse_pos()) && ctx.hot_layer <= R.layer && (ctx.active == 0 || ctx.active == id)
-	res.hovered = inside
-	hv := anim(id, 0, 1 if inside else 0, 30)
+	// Hovered while the mouse is anywhere inside, also over the widgets in it.
+	res.hovered = contains(intersect(hit, clip_rect()), ctx.mouse) && ctx.hot_layer <= R.layer && (ctx.active == 0 || ctx.active == id)
+	hv := anim(id, 0, 1 if res.hovered else 0, 30)
 	rad := t.radius if radius < 0 else radius
-	p := Patch{layer = R.layer, bg = -1, shadow = -1}
 	fill := bg
 	if selected do fill = alpha(t.accent, 0.12) if bg.a == 0 else over(bg, alpha(t.accent, 0.12))
-	if fill.a > 0 || border.a > 0 {
-		p.bg = len(R.layers[R.layer].prims)
-		draw_box({r.x, r.y, r.w, max(hit.h, 1)}, fill, rad, 1 if border.a > 0 else 0, border)
-		if len(R.layers[R.layer].prims) == p.bg do p.bg = -1
-	}
-	hc := hover if hover.a > 0 else t.hover
-	if hv > 0.01 && highlight {
-		p.shadow = len(R.layers[R.layer].prims)
-		draw_box({r.x, r.y, r.w, max(hit.h, 1)}, alpha(hc, hv), rad)
-		if len(R.layers[R.layer].prims) == p.shadow do p.shadow = -1
-	}
-	l := push_layout(.Box, dir, r, pad, t.gap if gap < 0 else gap, h == AUTO, id)
-	l.hovered = inside
-	l.box_res = res
-	l.bg = p
+	draw_box(hit, fill, rad, 1 if border.a > 0 else 0, border)
+	if highlight do draw_box(hit, alpha(hover if hover.a > 0 else t.hover, hv), rad)
+	l := push_layout(.Box, dir, r, pad, gap_or(gap), h == AUTO, id)
+	l.res = res
 	return true
 }
 
@@ -870,24 +848,22 @@ inner_box :: proc() -> ^Layout {
 	return nil
 }
 
-box_hovered :: proc() -> bool { b := inner_box(); return b != nil && b.hovered }
-box_clicked :: proc() -> bool { b := inner_box(); return b != nil && b.box_res.clicked }
-box_pressed :: proc() -> bool { b := inner_box(); return b != nil && b.box_res.pressed }
+box_hovered :: proc() -> bool { b := inner_box(); return b != nil && b.res.hovered }
+box_clicked :: proc() -> bool { b := inner_box(); return b != nil && b.res.clicked }
+box_pressed :: proc() -> bool { b := inner_box(); return b != nil && b.res.pressed }
 
 // The rect of the innermost box as it was last frame (for overlays on it).
 box_rect :: proc() -> Rect {
 	b := inner_box()
 	if b == nil do return {}
-	st, _ := state(b.id)
-	return {b.outer.x, b.outer.y, b.outer.w, st.f[0]}
+	return {b.outer.x, b.outer.y, b.outer.w, b.st.f[3]}
 }
 
 // A floating container at an absolute rect; it takes no space in the
 // layout around it. For hover toolbars, badges on top of things, etc.
 @(deferred_out=_end_bool)
 at :: proc(r: Rect, dir := Dir.Row, gap: f32 = -1, pad: f32 = 0, loc := #caller_location) -> bool {
-	id := make_id(loc)
-	push_layout(.Float, dir, r, pad, ctx.theme.gap if gap < 0 else gap, false, id)
+	push_layout(.Float, dir, r, pad, gap_or(gap), false, make_id(loc))
 	return true
 }
 

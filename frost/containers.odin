@@ -17,96 +17,59 @@ scroll :: proc(h: f32 = FILL, w: f32 = FILL, pad: f32 = 0, gap: f32 = -1, stick_
 
 @(private)
 begin_scroll :: proc(id: ID, h: f32, w: f32, pad: f32, gap: f32, stick_bottom: bool) -> bool {
-	r := container_rect(w, h, true)
+	r := container_rect(w, h)
+	// f[0] is the offset, f[1] when it last moved, flag whether it is at the end.
 	st, fresh := state(id)
-	content := st.f[2]
-	max_off := max(0, content - r.h)
-	if fresh && stick_bottom do st.flag = true
-	if stick_bottom && st.flag do st.f[1] = max_off
-	if ctx.scroll_target == id && ctx.scroll_px.y != 0 && max_off > 0 {
-		st.f[1] -= ctx.scroll_px.y
-		st.f[3] = f32(ctx.time)
-		st.flag = false // the user moved it: no longer pinned (until back at the end)
+	max_off := max(st.f[3] - r.h, 0)
+	if fresh do st.flag = true
+	if ctx.scroll_target == id && max_off > 0 {
+		st.f[0] -= ctx.scroll_px.y
+		st.f[1] = f32(ctx.time)
+	} else if stick_bottom && st.flag {
+		st.f[0] = max_off // stays at the end as the content grows
 	}
-	st.f[1] = clamp(st.f[1], 0, max_off)
-	st.f[0] = st.f[1]
+	st.f[0] = clamp(st.f[0], 0, max_off)
+	st.flag = st.f[0] >= max_off - 1
 	off := math.round(st.f[0] * ctx.scale) / ctx.scale
 
-	vis := intersect(r, clip_rect())
-	append(&ctx.scrolls, Hit{id, vis, R.layer})
+	append(&ctx.scrolls, Hit{id, intersect(r, clip_rect()), R.layer})
 	push_clip(r)
-	l := push_layout(.Scroll, .Column, {r.x, r.y - off, r.w, r.h}, pad, ctx.theme.gap if gap < 0 else gap, true, id)
+	l := push_layout(.Scroll, .Column, {r.x, r.y - off, r.w, r.h}, pad, gap_or(gap), true, id)
 	l.clip = true
-	l.scroll_view = r
-	l.side = .Bottom if stick_bottom else .Top
+	l.view = r
 	return true
 }
 
+// Draws the scrollbar, on top of the content.
 @(private)
-scroll_end :: proc(l: ^Layout, st: ^State) -> Rect {
-	t := &ctx.theme
-	view := l.scroll_view
-	content := max(l.cursor.y, l.extent.y) - l.outer.y + l.pad
-	if l.first do content = 0
-	if abs(content - st.f[2]) > 0.25 {
-		st.f[2] = content
+scroll_end :: proc(l: ^Layout) -> Rect {
+	view, st := l.view, l.st
+	content := st.f[3]
+	max_off := max(content - view.h, 0)
+	if max_off < 0.5 do return view
+	sid := l.id ~ 0x5C0
+	res := interact(sid, {view.x + view.w - 12, view.y, 12, view.h})
+	track := view.h - 4
+	th := max(view.h * view.h / content, 28)
+	ty := view.y + 2 + (st.f[0] / max_off) * (track - th)
+	sst := state(sid) // f[0]: where on the thumb it was grabbed
+	if res.pressed {
+		my := ctx.mouse.y
+		sst.f[0] = my - ty if my >= ty && my < ty + th else th / 2
+	}
+	if res.down {
+		st.f[0] = clamp((ctx.mouse.y - sst.f[0] - view.y - 2) / max(track - th, 1), 0, 1) * max_off
+		st.f[1] = f32(ctx.time)
 		ctx.redraw = true
 	}
-	max_off := max(0, content - view.h)
-	off := st.f[0]
-	if l.side == .Bottom && st.flag && off < max_off - 0.5 {
-		// pinned to the bottom and the content grew: move what we already
-		// drew instead of showing a frame with the new content cut off
-		translate_since(l.start, {0, -(max_off - off)})
-		off = max_off
-		st.f[0], st.f[1] = off, off
-	}
-	if off > max_off {
-		st.f[0], st.f[1] = max_off, max_off
-		ctx.redraw = true
-	}
-	if ctx.scroll_target != l.id || ctx.scroll_px.y == 0 || off >= max_off - 1 do st.flag = off >= max_off - 1
-
-	if content > view.h + 0.5 {
-		sid := l.id ~ 0x5C0
-		zone := Rect{view.x + view.w - 12, view.y, 12, view.h}
-		res := interact(sid, zone)
-		track := view.h - 4
-		th := max(view.h * view.h / content, 28)
-		ty := view.y + 2 + (off / max_off) * (track - th)
-		sst, _ := state(sid)
-		if res.pressed {
-			my := mouse_pos().y
-			sst.f[0] = my - ty if my >= ty && my < ty + th else th / 2
-		}
-		if res.down {
-			my := mouse_pos().y
-			f := clamp((my - sst.f[0] - view.y - 2) / max(track - th, 1), 0, 1)
-			st.f[0], st.f[1] = f * max_off, f * max_off
-			st.f[3] = f32(ctx.time)
-			st.flag = f >= 1
-			ctx.redraw = true
-		}
-		recent := ctx.time - f64(st.f[3]) < 0.9
-		if recent do wake_after(0.95 - (ctx.time - f64(st.f[3])))
-		over := contains(view, mouse_pos())
-		show: f32 = 1 if recent || res.hovered || res.down else (0.45 if over else 0)
-		a := anim(sid, 0, show, 9)
-		wide := anim(sid, 1, 1 if res.hovered || res.down else 0, 20)
-		if a > 0.01 {
-			bw := 5 + 3 * wide
-			draw_box({view.x + view.w - bw - 3, ty, bw, th}, alpha(t.scrollbar, a * (0.8 + 0.4 * wide)), bw / 2)
-		}
-	}
+	recent := ctx.time - f64(st.f[1]) < 0.9
+	if recent do wake_after(0.95 - (ctx.time - f64(st.f[1])))
+	show: f32 = 1 if recent || res.hovered || res.down else (0.45 if contains(view, ctx.mouse) else 0)
+	a := anim(sid, 0, show, 9)
+	wide := anim(sid, 1, 1 if res.hovered || res.down else 0, 20)
+	bw := 5 + 3 * wide
+	draw_box({view.x + view.w - bw - 3, ty, bw, th}, alpha(ctx.theme.scrollbar, a * (0.8 + 0.4 * wide)), bw / 2)
 	return view
-}
-
-// Scrolls the scroll area with this id (from the call site) to the top.
-scroll_to :: proc(id: ID, y: f32) {
-	st, _ := state(id)
-	st.f[0], st.f[1] = y, y
-	st.flag = false
-	ctx.redraw = true
 }
 
 // For long lists of rows of equal height, inside a scroll(): returns the
@@ -133,8 +96,7 @@ open_popup :: proc(id: ID, anchor: Rect) {
 	ctx.popup_anchor = anchor
 	ctx.popup_frame = ctx.frame
 	ctx.redraw = true
-	st, _ := state(id ~ 0x909)
-	st.anim[0] = 0
+	state(id ~ 0x909).anim[0] = 0 // fades in
 }
 
 close_popup :: proc() {
@@ -142,66 +104,45 @@ close_popup :: proc() {
 	ctx.redraw = true
 }
 
-popup_open :: proc(id: ID) -> bool { return ctx.popup == id }
-
 // Draws the popup for id if it is open. Content goes inside like any column.
-@(deferred_out=_end_popup)
-popup :: proc(id: ID, w: f32 = 220) -> bool {
-	return begin_popup(id, w)
-}
-
-@(private) Popup_Save :: struct { layer: Layer, clip: [4]f32, opacity: f32, id: ID, bias: [2]f32 }
-@(private) popup_saves: [dynamic]Popup_Save
+@(deferred_out=_end_bool)
+popup :: proc(id: ID, w: f32 = 220) -> bool { return begin_popup(id, w) }
 
 @(private)
 begin_popup :: proc(id: ID, w: f32) -> bool {
 	if ctx.popup != id do return false
-	t := &ctx.theme
 	ctx.popup_frame = ctx.frame
-	pid := id ~ 0x909
-	st, _ := state(pid)
-	pl, pc := set_layer(.Overlay)
-	append(&popup_saves, Popup_Save{pl, pc, ctx.opacity, pid, ctx.mouse_bias})
-
-	// Everything outside the popup: a click there closes it and goes nowhere.
-	catcher := interact(pid ~ 1, {-10000, -10000, 30000, 30000})
-	if catcher.pressed || catcher.right || key_pressed(.Escape) do close_popup()
-
-	h := st.f[0] if st.f[0] > 0 else 120
 	a := ctx.popup_anchor
-	x := a.x
+	h := state(id).f[3]
 	y := a.y + a.h + 4
 	if y + h > ctx.size.y - 8 && a.y - h - 4 > 8 do y = a.y - h - 4
-	x = clamp(x, 8, max(ctx.size.x - w - 8, 8))
-	appear := anim(pid, 0, 1, 30)
-	y += (1 - appear) * -4
-	ctx.opacity *= appear
-	r := Rect{math.round(x), math.round(y), w, max(h, 10)}
-
-	p := Patch{layer = .Overlay, shadow = len(R.layers[.Overlay].prims), shadow_off = {0, 8, 0, 8}}
-	draw_shadow({r.x, r.y + 8, r.w, r.h}, 9, 30, {0, 0, 8, 150 if t.dark else 46})
-	p.bg = len(R.layers[.Overlay].prims)
-	draw_box(r, t.raised, 9, 1, t.border_strong)
-	interact(pid ~ 2, r) // the body itself swallows clicks between items
-
-	l := push_layout(.Popup, .Column, r, 5, 1, true, id)
-	l.bg = p
+	begin_overlay(id, {clamp(a.x, 8, max(ctx.size.x - w - 8, 8)), y, w, h}, 30, 9, 5, 1)
 	return true
 }
 
+// What popups and dialogs share: their own layer, a catcher behind them
+// that closes them, the fade in, and a raised panel as tall as its content.
+// Returns true when it should close.
 @(private)
-_end_popup :: proc(ok: bool) {
-	if !ok do return
-	final := end_layout()
-	s := pop(&popup_saves)
-	st, _ := state(s.id)
-	if abs(st.f[0] - final.h) > 0.5 {
-		st.f[0] = final.h
-		ctx.redraw = true
-	}
-	restore_layer(s.layer, s.clip)
-	ctx.opacity = s.opacity
-	ctx.mouse_bias = s.bias
+begin_overlay :: proc(id: ID, r: Rect, blur, radius, pad, gap: f32, dim := false) -> (close: bool) {
+	t := &ctx.theme
+	pid := id ~ 0x909
+	layer, clip := set_layer(.Overlay)
+	opacity := ctx.opacity
+	appear := anim(pid, 0, 1, 24)
+	if dim do draw_rect({0, 0, ctx.size.x, ctx.size.y}, alpha(t.dim, appear))
+	catcher := interact(pid ~ 1, {0, 0, ctx.size.x, ctx.size.y})
+	close = catcher.pressed || catcher.right || key_pressed(.escape)
+
+	ctx.opacity *= appear
+	r := Rect{math.round(r.x), math.round(r.y - (1 - appear) * 6), r.w, r.h}
+	draw_shadow(r, radius, blur, {0, 0, 8, 150 if t.dark else 60}, {0, blur / 3})
+	draw_box(r, t.raised, radius, 1, t.border_strong)
+	interact(pid ~ 2, r) // the panel itself swallows clicks between items
+
+	l := push_layout(.Popup, .Column, {r.x, r.y, r.w, 0}, pad, gap, true, id)
+	l.saved_layer, l.saved_clip, l.saved_opacity = layer, clip, opacity
+	return
 }
 
 // ---------------------------------------------------------------------------
@@ -209,40 +150,17 @@ _end_popup :: proc(ok: bool) {
 
 // A dialog over a dimmed window. Escape or clicking outside sets open^ to
 // false. Content goes inside; put the buttons in a row at the end.
-@(deferred_out=_end_popup)
+@(deferred_out=_end_bool)
 modal :: proc(open: ^bool, title: string = "", w: f32 = 440, top: f32 = -1, pad: f32 = 20, loc := #caller_location) -> bool {
 	id := make_id(loc)
-	t := &ctx.theme
 	if !open^ {
-		st, _ := state(id ~ 0x909)
-		st.anim[0] = 0
+		state(id ~ 0x909).anim[0] = 0 // fades in again next time
 		return false
 	}
-	pid := id ~ 0x909
-	st, _ := state(pid)
-	pl, pc := set_layer(.Overlay)
-	append(&popup_saves, Popup_Save{pl, pc, ctx.opacity, pid, ctx.mouse_bias})
-	ctx.mouse_bias = 0
-
-	appear := anim(pid, 0, 1, 18)
-	draw_rect({0, 0, ctx.size.x, ctx.size.y}, alpha(t.dim, appear))
-	catcher := interact(pid ~ 1, {0, 0, ctx.size.x, ctx.size.y})
-	if catcher.pressed || key_pressed(.Escape) do open^ = false
-
-	h := st.f[0] if st.f[0] > 0 else 200
+	h := state(id).f[3]
 	ww := min(w, ctx.size.x - 32)
-	x := math.round((ctx.size.x - ww) / 2)
-	y := math.round((max((ctx.size.y - h) / 2 - 24, 16) if top < 0 else top) + (1 - appear) * 10)
-	ctx.opacity *= appear
-	r := Rect{x, y, ww, h}
-	p := Patch{layer = .Overlay, shadow = len(R.layers[.Overlay].prims), shadow_off = {0, 24, 0, 24}}
-	draw_shadow({r.x, r.y + 24, r.w, r.h}, 12, 70, {0, 0, 8, 190 if t.dark else 80})
-	p.bg = len(R.layers[.Overlay].prims)
-	draw_box(r, t.raised, 12, 1, t.border_strong)
-	interact(pid ~ 2, r)
-
-	l := push_layout(.Modal, .Column, r, pad, 12, true, id)
-	l.bg = p
+	y := max((ctx.size.y - h) / 2 - 24, 16) if top < 0 else top
+	if begin_overlay(id, {(ctx.size.x - ww) / 2, y, ww, h}, 70, 12, pad, 12, dim = true) do open^ = false
 	if title != "" {
 		if row(h = 28, pad = 0) {
 			label(title, .Heading)
@@ -351,7 +269,7 @@ Table_Column :: struct {
 table :: proc(cols: []Table_Column, sort_col: ^int = nil, sort_desc: ^bool = nil, h: f32 = FILL, row_h: f32 = 36, loc := #caller_location) -> bool {
 	t := &ctx.theme
 	id := make_id(loc)
-	outer := container_rect(FILL, h, true)
+	outer := container_rect(FILL, h)
 	push_layout(.Plain, .Column, outer, 0, 0, false, id)
 
 	tbl.cols = cols
@@ -461,16 +379,13 @@ cell_badge :: proc(s: string, color: Color) {
 
 @(private)
 draw_stats :: proc() {
-	t := &ctx.theme
 	pl, pc := set_layer(.Debug)
 	defer restore_layer(pl, pc)
-	s := fmt.tprintf("frame %.2f ms (avg %.2f)  ·  %d prims  ·  %d draws  ·  %d glyphs  ·  %d widgets",
-		ctx.frame_ms, ctx.frame_ms_avg, R.prim_count, R.draw_calls, len(F.glyphs), len(ctx.hits_prev))
+	s := fmt.tprintf("frame %.2f ms  ·  %d prims  ·  %d glyphs  ·  %d widgets", ctx.frame_ms, R.count, len(F.glyphs), len(ctx.hits_prev))
 	st := Text_Style{size = 11.5, weight = .Medium, font = .Mono}
 	w := measure_text(s, st) + 20
 	r := Rect{ctx.size.x - w - 10, 10, w, 26}
 	draw_shadow(r, 7, 10, {0, 0, 0, 80})
 	draw_box(r, {0x14, 0x15, 0x19, 235}, 7, 1, {255, 255, 255, 25})
 	draw_text_in(r, s, st, {0xB8, 0xF5, 0xC8, 255}, .Center)
-	_ = t
 }

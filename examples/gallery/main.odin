@@ -337,7 +337,7 @@ overlays :: proc() {
 				ui.toggle("Experimental features", &bluetooth)
 			}
 			if ui.collapsing("About") {
-				ui.paragraph("Frost is an immediate mode UI toolkit built on glass and drawjoy.", .Muted)
+				ui.paragraph("Frost is an immediate mode UI toolkit built on glass and OpenGL.", .Muted)
 			}
 		}
 	}

@@ -1,7 +1,5 @@
 package frost
 
-import "core:math"
-
 Theme :: struct {
 	dark: bool,
 
@@ -52,10 +50,6 @@ rgb :: proc "contextless" (hex: u32) -> Color {
 	return {u8(hex >> 16), u8(hex >> 8), u8(hex), 255}
 }
 
-rgba :: proc "contextless" (hex: u32, a: f32) -> Color {
-	return {u8(hex >> 16), u8(hex >> 8), u8(hex), u8(clamp(a, 0, 1) * 255)}
-}
-
 alpha :: proc "contextless" (c: Color, a: f32) -> Color {
 	return {c.r, c.g, c.b, u8(f32(c.a) * clamp(a, 0, 1))}
 }
@@ -82,23 +76,6 @@ darken  :: proc "contextless" (c: Color, t: f32) -> Color { return mix(c, {0, 0,
 contrast_text :: proc "contextless" (bg: Color) -> Color {
 	l := 0.2126 * f32(bg.r) + 0.7152 * f32(bg.g) + 0.0722 * f32(bg.b)
 	return {255, 255, 255, 255} if l < 160 else {20, 20, 24, 255}
-}
-
-hsv :: proc "contextless" (h, s, v: f32) -> Color {
-	h := math.mod(h, 1) * 6
-	i := int(h)
-	f := h - f32(i)
-	p, q, t := v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
-	r, g, b: f32
-	switch i {
-	case 0: r, g, b = v, t, p
-	case 1: r, g, b = q, v, p
-	case 2: r, g, b = p, v, t
-	case 3: r, g, b = p, q, v
-	case 4: r, g, b = t, p, v
-	case:   r, g, b = v, p, q
-	}
-	return {u8(r * 255), u8(g * 255), u8(b * 255), 255}
 }
 
 DARK :: Theme{

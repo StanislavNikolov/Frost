@@ -42,11 +42,6 @@ draw_rect :: proc(r: Rect, color: Color, radius: f32 = 0) {
 	draw_box(r, color, radius)
 }
 
-// Outline only.
-draw_rect_lines :: proc(r: Rect, color: Color, radius: f32 = 0, width: f32 = 1) {
-	draw_box(r, {}, radius, width, color)
-}
-
 // A soft drop shadow for a rounded rect. blur is the visual blur radius.
 draw_shadow :: proc(r: Rect, radius: f32, blur: f32, color: Color, offset: [2]f32 = {0, 0}, spread: f32 = 0) {
 	if color.a == 0 do return
@@ -134,20 +129,6 @@ draw_triangle :: proc(a, b, c: [2]f32, color: Color, color_c: Maybe(Color) = nil
 	}, {min(pa.x, pb.x, pc.x), min(pa.y, pb.y, pc.y), max(pa.x, pb.x, pc.x), max(pa.y, pb.y, pc.y)})
 }
 
-// A texture (from drawjoy.upload_texture) in r, with rounded corners.
-draw_image :: proc(texture: u32, r: Rect, uv: [4]f32 = {0, 0, 1, 1}, tint: Color = {255, 255, 255, 255}, radius: f32 = 0) {
-	s := ctx.scale
-	x0, y0 := math.round(r.x * s), math.round(r.y * s)
-	x1, y1 := math.round((r.x + r.w) * s), math.round((r.y + r.h) * s)
-	push_image_prim(Prim{
-		kind = .Image,
-		a = {x0, y0, x1, y1},
-		b = radius * s,
-		uv = uv,
-		color = opacity_mul(tint),
-	}, {x0 - 1, y0 - 1, x1 + 1, y1 + 1}, texture)
-}
-
 // One line of text with its top-left at pos. Returns its width.
 draw_text :: proc(pos: [2]f32, text: string, style: Text_Style, color: Color) -> f32 {
 	return draw_text_raw(pos, line_height(style), text, style, opacity_mul(color))
@@ -176,10 +157,4 @@ draw_text_clipped :: proc(r: Rect, text: string, style: Text_Style, color: Color
 	for idx > 0 && text_x_of(text, style, idx) > r.w - ew do idx -= 1
 	x := draw_text_raw({r.x, r.y}, r.h, text[:idx], style, opacity_mul(color))
 	draw_text_raw({r.x + x, r.y}, r.h, ell, style, opacity_mul(color))
-}
-
-// Runs drawjoy (or raw GL) drawing in r at this point of the paint order.
-// Coordinates inside are window pixels; the scissor is set to r.
-draw_custom :: proc(r: Rect, callback: proc(r: Rect, data: rawptr), data: rawptr = nil) {
-	push_callback(r, callback, data)
 }
