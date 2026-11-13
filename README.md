@@ -51,8 +51,10 @@ Builds every example into `bin/` (pass `-debug` for debug builds):
 | `bin/dashboard` | KPIs, charts, a 10,000-row table |
 | `bin/editor .` | Code editor: tree, tabs, highlighting, find, ⌘P palette |
 | `bin/hello` | The program above |
+| `bin/viewport` | A drawjoy 3D scene inside the UI, with menus over it |
 
-`glass/` is a symlink to `../034-glass/glass`. It is the only dependency.
+`glass/` is a symlink to `../034-glass/glass`. It is frost's only dependency;
+the viewport example also needs [drawjoy](../042-drawjoy) next to this repo.
 
 ## How it works
 
@@ -73,7 +75,12 @@ Builds every example into `bin/` (pass `-debug` for debug builds):
   `wake_after` timer fires, or after `request_redraw`.
 - **Rendering** (`render.odin`): every shape is one instance of a 4-vertex
   strip, evaluated as a signed distance field in one shader. A frame is one
-  buffer upload and one draw call, with no MSAA.
+  buffer upload and one draw call, plus one per texture `draw_image` brings
+  in, with no MSAA.
+- **Your own GL drawing** goes into a texture (a drawjoy render target, say)
+  that `draw_image` shows, so it is clipped, rounded and covered by popups
+  like the rest of the UI. Render it in `run`'s `before_draw`, which runs
+  once per frame drawn, after the frame proc has settled.
 - **Text** (`font.odin`): glyphs are rasterized on demand into an atlas at
   the physical pixel size. Core Text supplies glyphs and metrics on macOS;
   stb_truetype elsewhere, with synthesized weights.
@@ -107,7 +114,6 @@ Steps: `wait N` (frames), `move x y`, `click`, `dclick`, `rclick`, `down`,
 ## Known gaps
 
 - Windows, Linux and the web have not been run.
-- No images and no way to mix in your own GL drawing.
 - No IME, right-to-left or complex script shaping, or emoji.
 - The first frame showing new text costs 5–15 ms while glyphs are cached.
 - Undo is shared by whichever text field is focused.
@@ -122,7 +128,7 @@ content) or `ui.FILL`. Keys, modifiers and cursors are glass's types.
 
 **Running**
 
-- `run(title, frame, width, height, init, unified_titlebar)`
+- `run(title, frame, width, height, init, before_draw, unified_titlebar)`
 - `request_redraw()`, `wake_after(seconds)`
 - `ctx`: `theme`, `theme_mode`, `accent`, `time`, `mouse`, `mods`, `size`,
   `scroll_px`, `click_count`, `titlebar_inset`
@@ -188,6 +194,7 @@ content) or `ui.FILL`. Keys, modifiers and cursors are glass's types.
 - `draw_line`, `draw_polyline`, `draw_circle`, `draw_ring`, `draw_arc`,
   `draw_triangle`
 - `draw_text`, `draw_text_in`, `draw_text_clipped`
+- `draw_image(texture, rect, uv, tint, radius, srgb)`
 - `draw_icon`, `draw_avatar`, `draw_chevron`, `draw_sparkline`
 - `measure_text`, `line_height`, `text_style`, `text_color`, `wrap_text`,
   `wrap_text_cached`, `text_index_at`, `text_x_of`

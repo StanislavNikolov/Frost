@@ -129,6 +129,24 @@ draw_triangle :: proc(a, b, c: [2]f32, color: Color, color_c: Maybe(Color) = nil
 	}, {min(pa.x, pb.x, pc.x), min(pa.y, pb.y, pc.y), max(pa.x, pb.x, pc.x), max(pa.y, pb.y, pc.y)})
 }
 
+// A GL texture in r, with rounded corners. uv picks the part of the texture
+// (a render target is stored bottom up: pass {0, 1, 1, 0}). srgb says the
+// texture has an sRGB format, like drawjoy's render targets and uploads.
+draw_image :: proc(texture: u32, r: Rect, uv: [4]f32 = {0, 0, 1, 1}, tint: Color = {255, 255, 255, 255}, radius: [4]f32 = 0, srgb := false) {
+	s := ctx.scale
+	x0, y0 := math.round(r.x * s), math.round(r.y * s)
+	x1, y1 := math.round((r.x + r.w) * s), math.round((r.y + r.h) * s)
+	push_image_prim(Prim{
+		kind = .Image,
+		a = {x0, y0, x1, y1},
+		b = radius * s,
+		uv = uv,
+		color = opacity_mul(tint),
+		color2 = opacity_mul(tint),
+		border = 1 if srgb else 0,
+	}, {x0 - 1, y0 - 1, x1 + 1, y1 + 1}, texture)
+}
+
 // One line of text with its top-left at pos. Returns its width.
 draw_text :: proc(pos: [2]f32, text: string, style: Text_Style, color: Color) -> f32 {
 	return draw_text_raw(pos, line_height(style), text, style, opacity_mul(color))

@@ -3,9 +3,10 @@ package frost
 /*
 The renderer: every shape is one instance of a 4-vertex strip, evaluated as a
 signed distance field in the fragment shader. One shader, one buffer upload,
-usually one draw call per frame. Rects with per-corner radii, borders and
-vertical gradients, Gaussian box shadows, round-capped line segments, glyphs
-and plain triangles all go through the same Prim struct, in one draw call.
+and one draw call per frame, plus one for each texture images bring in. Rects
+with per-corner radii, borders and vertical gradients, Gaussian box shadows,
+round-capped line segments, glyphs, images and plain triangles all go through
+the same Prim struct.
 
 Nothing in here knows about widgets, and it needs nothing but OpenGL.
 */
@@ -23,6 +24,7 @@ Color :: [4]u8
 Prim_Kind :: enum u32 {
 	Rect     = 0, // a: x0,y0,x1,y1  b: radii tl,tr,br,bl
 	Glyph    = 1, // a: x0,y0,x1,y1  uv: atlas rect
+	Image    = 2, // a: x0,y0,x1,y1  b: radii  uv: texture rect  border: 1 if the texture is sRGB
 	Segment  = 3, // a: p0,p1        b.x: width
 	Triangle = 4, // a: p0,p1        b.xy: p2   color: p0,p1  color2: p2
 	Shadow   = 5, // a: x0,y0,x1,y1  b.x: radius b.y: sigma
@@ -37,10 +39,15 @@ Prim :: struct {
 
 Layer :: enum u8 { Base, Overlay, Tooltip, Debug }
 
+// From primitive `start` of its layer on, images sample `texture`.
+@(private) Image_Run :: struct { start: int, texture: u32 }
+
 @(private) Renderer :: struct {
 	prog:     u32,
 	vao, vbo: u32,
+	blank:    u32, // bound for images until one brings its own, so the sampler always has a texture
 	layers:   [Layer][dynamic]Prim,
+	runs:     [Layer][dynamic]Image_Run,
 	layer:    Layer,
 	clip:     [4]f32, // px, x0,y0,x1,y1
 	count:    int,    // primitives in the last frame
@@ -69,6 +76,7 @@ flat out vec4 v_bcolor;
 flat out vec4 v_rect;
 flat out vec4 v_radii;
 flat out vec4 v_clip;
+flat out vec4 v_uvr;
 flat out float v_border;
 flat out uint v_kind;
 
@@ -83,11 +91,13 @@ void main() {
 	v_radii = i_b;
 	v_color = i_color;
 	v_uv = vec2(0.0);
-	if (i_kind == 0u) {
+	v_uvr = i_uv;
+	if (i_kind == 0u || i_kind == 2u) {
 		vec2 lo = i_a.xy, hi = i_a.zw;
 		v_rect = vec4((lo + hi) * 0.5, (hi - lo) * 0.5);
 		p = mix(lo - 1.0, hi + 1.0, corner);
 		vec2 t = (p - lo) / max(hi - lo, vec2(1e-3));
+		v_uv = mix(i_uv.xy, i_uv.zw, t);
 		v_color = mix(i_color, i_color2, clamp(t.y, 0.0, 1.0));
 	} else if (i_kind == 1u) {
 		p = mix(i_a.xy, i_a.zw, corner);
@@ -124,10 +134,12 @@ flat in vec4 v_bcolor;
 flat in vec4 v_rect;
 flat in vec4 v_radii;
 flat in vec4 v_clip;
+flat in vec4 v_uvr;
 flat in float v_border;
 flat in uint v_kind;
 
 uniform sampler2D u_atlas;
+uniform sampler2D u_image;
 
 out vec4 frag;
 
@@ -192,6 +204,15 @@ void main() {
 		float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
 		a = pow(a, mix(1.25, 0.82, lum));
 		o = vec4(c.rgb, 1.0) * (c.a * a);
+	} else if (v_kind == 2u) {
+		float d = sd_rrect(v_p - v_rect.xy, v_rect.zw, v_radii);
+		float cov = clamp(0.5 - d, 0.0, 1.0);
+		vec4 t = texture(u_image, clamp(v_uv, min(v_uvr.xy, v_uvr.zw), max(v_uvr.xy, v_uvr.zw)));
+		// An sRGB texture samples as linear light, but frost blends in
+		// sRGB space: encode it back.
+		if (v_border > 0.0) t.rgb = mix(t.rgb * 12.92, 1.055 * pow(t.rgb, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, t.rgb));
+		t *= c;
+		o = vec4(t.rgb * t.a, t.a) * cov;
 	} else if (v_kind == 3u) {
 		vec2 a = v_rect.xy, b = v_rect.zw;
 		vec2 pa = v_p - a, ba = b - a;
@@ -216,28 +237,44 @@ renderer_init :: proc() {
 	prog, ok := gl.load_shaders_source(SHADER_PREAMBLE + VS, SHADER_PREAMBLE + FS)
 	assert(ok, "frost: shader failed to compile")
 	R.prog = prog
+	gl.UseProgram(prog)
+	gl.Uniform1i(gl.GetUniformLocation(prog, "u_image"), 1) // the atlas is on unit 0
+	white := [4]u8{255, 255, 255, 255}
+	gl.GenTextures(1, &R.blank)
+	gl.BindTexture(gl.TEXTURE_2D, R.blank)
+	gl.TexImage2D(gl.TEXTURE_2D, 0, i32(gl.RGBA8), 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, &white)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
 	gl.GenVertexArrays(1, &R.vao)
 	gl.BindVertexArray(R.vao)
 	gl.GenBuffers(1, &R.vbo)
 	gl.BindBuffer(gl.ARRAY_BUFFER, R.vbo)
-	S :: i32(size_of(Prim))
-	for i in 0..<4 { // a, b, uv, clip
-		gl.VertexAttribPointer(u32(i), 4, gl.FLOAT, false, S, uintptr(i) * size_of([4]f32))
-	}
-	gl.VertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, S, offset_of(Prim, color))
-	gl.VertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, S, offset_of(Prim, color2))
-	gl.VertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, S, offset_of(Prim, bcolor))
-	gl.VertexAttribPointer(7, 1, gl.FLOAT, false, S, offset_of(Prim, border))
-	gl.VertexAttribIPointer(8, 1, gl.UNSIGNED_INT, S, offset_of(Prim, kind))
 	for i in u32(0)..=8 {
 		gl.EnableVertexAttribArray(i)
 		gl.VertexAttribDivisor(i, 1)
 	}
 }
 
+// Points the instance attributes at the primitives from `first` on. GL 4.1
+// has no base instance, so this is how a draw starts mid-buffer.
+@(private)
+attribs_from :: proc(first: int) {
+	S :: i32(size_of(Prim))
+	base := uintptr(first * size_of(Prim))
+	for i in 0..<4 { // a, b, uv, clip
+		gl.VertexAttribPointer(u32(i), 4, gl.FLOAT, false, S, base + uintptr(i) * size_of([4]f32))
+	}
+	gl.VertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, S, base + offset_of(Prim, color))
+	gl.VertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, S, base + offset_of(Prim, color2))
+	gl.VertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, S, base + offset_of(Prim, bcolor))
+	gl.VertexAttribPointer(7, 1, gl.FLOAT, false, S, base + offset_of(Prim, border))
+	gl.VertexAttribIPointer(8, 1, gl.UNSIGNED_INT, S, base + offset_of(Prim, kind))
+}
+
 @(private)
 renderer_begin :: proc(screen_px: [2]f32) {
 	for &l in R.layers do clear(&l)
+	for &r in R.runs do clear(&r)
 	R.layer = .Base
 	R.clip = {0, 0, screen_px.x, screen_px.y}
 }
@@ -253,7 +290,17 @@ push_prim :: #force_inline proc(p: Prim, bounds: [4]f32) {
 	append(&R.layers[R.layer], p)
 }
 
-// Draws the frame: the layers back to front, as one buffer and one call.
+@(private)
+push_image_prim :: proc(p: Prim, bounds: [4]f32, texture: u32) {
+	runs := &R.runs[R.layer]
+	if len(runs) == 0 || runs[len(runs)-1].texture != texture {
+		append(runs, Image_Run{len(R.layers[R.layer]), texture})
+	}
+	push_prim(p, bounds)
+}
+
+// Draws the frame: the layers back to front, as one buffer, in one call per
+// image texture.
 @(private)
 renderer_flush :: proc(screen_px: [2]f32, clear_color: Color, atlas: u32) {
 	gl.Viewport(0, 0, i32(screen_px.x), i32(screen_px.y))
@@ -263,12 +310,20 @@ renderer_flush :: proc(screen_px: [2]f32, clear_color: Color, atlas: u32) {
 	R.count = 0
 	for l in R.layers do R.count += len(l)
 
+	// Whatever else draws with this context (drawjoy, say) may have left
+	// these on; frost needs them off.
+	gl.Disable(gl.DEPTH_TEST)
+	gl.Disable(gl.CULL_FACE)
+	gl.Disable(gl.SCISSOR_TEST)
+	when ODIN_OS != .JS do gl.Disable(gl.FRAMEBUFFER_SRGB)
+
 	gl.UseProgram(R.prog)
 	gl.BindVertexArray(R.vao)
 	gl.BindBuffer(gl.ARRAY_BUFFER, R.vbo)
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
 	gl.Uniform2f(gl.GetUniformLocation(R.prog, "u_screen"), screen_px.x, screen_px.y)
+	gl.ActiveTexture(gl.TEXTURE0)
 	gl.BindTexture(gl.TEXTURE_2D, atlas)
 
 	gl.BufferData(gl.ARRAY_BUFFER, R.count * size_of(Prim), nil, gl.STREAM_DRAW)
@@ -277,5 +332,24 @@ renderer_flush :: proc(screen_px: [2]f32, clear_color: Color, atlas: u32) {
 		if len(l) > 0 do gl.BufferSubData(gl.ARRAY_BUFFER, offset, len(l) * size_of(Prim), raw_data(l))
 		offset += len(l) * size_of(Prim)
 	}
-	gl.DrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, i32(R.count))
+
+	draw :: proc(from, to: int) {
+		if to <= from do return
+		attribs_from(from)
+		gl.DrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, i32(to - from))
+	}
+	// Split the draw where the image texture changes.
+	first, base := 0, 0
+	gl.ActiveTexture(gl.TEXTURE1)
+	gl.BindTexture(gl.TEXTURE_2D, R.blank)
+	for l in Layer {
+		for run in R.runs[l] {
+			draw(first, base + run.start)
+			first = max(first, base + run.start)
+			gl.BindTexture(gl.TEXTURE_2D, run.texture)
+		}
+		base += len(R.layers[l])
+	}
+	gl.ActiveTexture(gl.TEXTURE0)
+	draw(first, R.count)
 }

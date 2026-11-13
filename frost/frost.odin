@@ -106,6 +106,7 @@ Context :: struct {
 	window:      ^glass.Window,
 	user_frame:  proc(),
 	user_init:   proc(),
+	before_draw: proc(),
 	theme:       Theme,
 	theme_mode:  Theme_Mode,
 	accent:      Color,         // overrides the theme accent if alpha > 0
@@ -188,10 +189,14 @@ ctx: Context
 // Running
 
 // Opens a window and calls frame whenever the UI needs to be redrawn.
-// init, if given, runs once after the GL context exists.
-run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, init: proc() = nil, unified_titlebar := false) {
+// init, if given, runs once after the GL context exists. before_draw, if
+// given, runs once per frame drawn, after frame has settled and before frost
+// draws: render what draw_image shows (a 3D view, say) there, since frame
+// itself may run more than once.
+run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, init: proc() = nil, before_draw: proc() = nil, unified_titlebar := false) {
 	ctx.user_frame = frame
 	ctx.user_init = init
+	ctx.before_draw = before_draw
 	ctx.start = tm.tick_now()
 	if s := os.get_env("FROST_SCRIPT", context.allocator); s != "" {
 		ctx.script = {active = true, steps = strings.split(s, ";")}
@@ -243,6 +248,7 @@ render :: proc() -> bool {
 		clear(&ctx.text_input)
 	}
 	if ctx.relayout do ctx.redraw = true
+	if ctx.before_draw != nil do ctx.before_draw()
 	renderer_flush(w.size, ctx.theme.bg, F.atlas)
 	ctx.frame_ms = f32(tm.duration_milliseconds(tm.tick_since(t0)))
 	script_shot()
