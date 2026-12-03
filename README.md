@@ -1,6 +1,6 @@
 # frost
 
-An immediate mode UI toolkit for Odin, on [glass](../034-glass) (window, input,
+An immediate mode UI toolkit for Odin, on [glass](https://github.com/StanislavNikolov/glass) (window, input,
 GL context) and OpenGL. Prototype; only macOS has been run.
 
 ```odin
@@ -54,8 +54,10 @@ Builds every example into `bin/` (pass `-debug` for debug builds):
 | `bin/viewport` | A drawjoy 3D scene inside the UI, with menus over it |
 | `bin/nvda` | What NVDA shares and Polymarket "close above" tokens are worth at each month-end price |
 
-`glass/` is a symlink to `../034-glass/glass`. It is frost's only dependency;
-the viewport example also needs [drawjoy](../042-drawjoy) next to this repo.
+`glass/` is a git submodule (frost imports `glass/glass`). It is frost's only
+dependency: clone with `git clone --recursive`, or run
+`git submodule update --init` in an existing clone. The viewport example also
+needs [drawjoy](../042-drawjoy) next to this repo.
 
 ## How it works
 

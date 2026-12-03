@@ -30,7 +30,7 @@ import "core:strconv"
 import "core:hash"
 import "core:reflect"
 import "core:unicode/utf8"
-import glass "../glass"
+import glass "../glass/glass"
 import gl "vendor:OpenGL"
 import stbi "vendor:stb/image"
 

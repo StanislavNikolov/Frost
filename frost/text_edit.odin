@@ -2,7 +2,7 @@ package frost
 
 import "core:math"
 import "core:strings"
-import glass "../glass"
+import glass "../glass/glass"
 
 Edit_Flag  :: enum u8 { Changed, Submitted }
 Edit_Flags :: bit_set[Edit_Flag; u8]
