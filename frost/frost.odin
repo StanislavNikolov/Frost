@@ -32,7 +32,6 @@ import "core:reflect"
 import "core:unicode/utf8"
 import glass "../glass/glass"
 import gl "vendor:OpenGL"
-import stbi "vendor:stb/image"
 
 Rect :: struct { x, y, w, h: f32 }
 ID   :: distinct u64
@@ -1069,7 +1068,10 @@ script_shot :: proc() {
 	gl.PixelStorei(gl.PACK_ALIGNMENT, 1)
 	gl.ReadBuffer(gl.BACK)
 	gl.ReadPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
-	stbi.flip_vertically_on_write(true)
-	stbi.write_png(strings.clone_to_cstring(sc.shot, context.temp_allocator), w, h, 4, raw_data(pixels), w * 4)
+	// GL rows run bottom-up, image rows top-down.
+	row := int(w * 4)
+	rgba := make([]u8, len(pixels), context.temp_allocator)
+	for y in 0..<int(h) do copy(rgba[y*row:][:row], pixels[(int(h)-1-y)*row:][:row])
+	save_png(strings.clone_to_cstring(sc.shot, context.temp_allocator), w, h, rgba)
 	sc.shot = ""
 }
