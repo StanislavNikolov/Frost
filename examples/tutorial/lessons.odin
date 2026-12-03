@@ -91,7 +91,7 @@ profile :: proc() {
 	ui.label("Name", .Label)
 	flags := ui.text_box(&name, "Ada Lovelace", icon = .User)
 	if .Submitted in flags { // Enter was pressed
-		ui.toast("Saved", .Success)
+		ui.push_toast("Saved", .Success)
 	}
 
 	ui.label("About", .Label)
@@ -170,7 +170,7 @@ overlays :: proc() {
 	if ui.row() {
 		if ui.menu("File", .File, .Default) {
 			if ui.menu_item("New", "⌘N", .Plus) {
-				ui.toast("New file")
+				ui.push_toast("New file")
 			}
 			ui.menu_item("Open…", "⌘O", .Folder)
 			ui.menu_separator()
@@ -191,7 +191,7 @@ overlays :: proc() {
 			}
 			if ui.button("Delete", style = .Danger) {
 				confirm = false
-				ui.toast("Deleted", .Success)
+				ui.push_toast("Deleted", .Success)
 			}
 		}
 	}

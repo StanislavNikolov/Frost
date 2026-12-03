@@ -94,7 +94,7 @@ frame :: proc() {
 			if ui.button("Cancel", style = .Ghost) do show_modal = false
 			if ui.button("Create", style = .Primary) {
 				show_modal = false
-				ui.toast(fmt.tprintf("Project “%s” created", strings.to_string(name) if strings.builder_len(name) > 0 else "Untitled"), .Success)
+				ui.push_toast(fmt.tprintf("Project “%s” created", strings.to_string(name) if strings.builder_len(name) > 0 else "Untitled"), .Success)
 			}
 		}
 	}
@@ -289,9 +289,9 @@ overlays :: proc() {
 			ui.muted("Modal dialogs dim the window and trap input. Toasts stack in the corner.")
 			if ui.row() {
 				if ui.button("Open dialog", .Layers, .Primary) do show_modal = true
-				if ui.button("Success") do ui.toast("Changes saved", .Success)
-				if ui.button("Warning") do ui.toast("Storage is almost full", .Warning)
-				if ui.button("Error") do ui.toast("Could not reach the server. Retrying in 30 seconds.", .Error)
+				if ui.button("Success") do ui.push_toast("Changes saved", .Success)
+				if ui.button("Warning") do ui.push_toast("Storage is almost full", .Warning)
+				if ui.button("Error") do ui.push_toast("Could not reach the server. Retrying in 30 seconds.", .Error)
 			}
 		}
 		if ui.card() {

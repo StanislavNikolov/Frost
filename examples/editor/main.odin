@@ -191,7 +191,7 @@ open_doc :: proc(path: string) {
 	for d, i in docs do if d.path == path { active = i; return }
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
-		ui.toast(fmt.tprintf("Could not open %s", filepath.base(path)), .Error)
+		ui.push_toast(fmt.tprintf("Could not open %s", filepath.base(path)), .Error)
 		return
 	}
 	d := new(Doc)
@@ -215,11 +215,11 @@ close_doc :: proc(i: int) {
 save :: proc(d: ^Doc) {
 	if d == nil do return
 	if err := os.write_entire_file(d.path, strings.to_string(d.text)); err != nil {
-		ui.toast("Save failed", .Error)
+		ui.push_toast("Save failed", .Error)
 		return
 	}
 	d.dirty = false
-	ui.toast(fmt.tprintf("Saved %s", d.name), .Success, 1.8)
+	ui.push_toast(fmt.tprintf("Saved %s", d.name), .Success, 1.8)
 }
 
 // Line starts and the tokenizer state at each line start, so drawing any

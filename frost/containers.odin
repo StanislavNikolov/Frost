@@ -185,7 +185,7 @@ Toast :: struct {
 }
 
 // A transient notification in the bottom right corner.
-toast :: proc(text: string, kind := Toast_Kind.Info, seconds: f64 = 3.5) {
+push_toast :: proc(text: string, kind := Toast_Kind.Info, seconds: f64 = 3.5) {
 	append(&ctx.toasts, Toast{text = strings.clone(text), kind = kind, born = ctx.time, life = seconds})
 	ctx.redraw = true
 }

@@ -76,7 +76,7 @@ sidebar :: proc(jump: bool) {
 	if ui.row(h = 30) {
 		ui.window_drag_region()
 		ui.spacer()
-		if ui.icon_button(.Pencil, "New message", size = 28) do ui.toast("Drafts are not implemented in this demo", .Info)
+		if ui.icon_button(.Pencil, "New message", size = 28) do ui.push_toast("Drafts are not implemented in this demo", .Info)
 	}
 	if ui.box(.Row, pad = 6, gap = 10, radius = 8) {
 		r := ui.place({30, 30})
@@ -230,7 +230,7 @@ message :: proc(m: ^Message, grouped: bool) {
 			if ui.at(ui.inset(bar, 2), gap = 0) {
 				if ui.icon_button(.Smile, "Add reaction", size = 28) do toggle_reaction(m, .Heart)
 				if ui.icon_button(.Check, "Mark as done", size = 28) do toggle_reaction(m, .Check)
-				if ui.icon_button(.Message, "Reply in thread", size = 28) do ui.toast("Threads are not part of this demo")
+				if ui.icon_button(.Message, "Reply in thread", size = 28) do ui.push_toast("Threads are not part of this demo")
 				ui.icon_button(.More, "More", size = 28)
 			}
 		}

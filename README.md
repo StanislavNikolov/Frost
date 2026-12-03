@@ -162,7 +162,7 @@ content) or `ui.FILL`. Keys, modifiers and cursors are glass's types.
 
 - `menu`, `context_menu`, `menu_item`, `menu_separator`
 - `popup(id)`, `open_popup(id, anchor)`, `close_popup()`
-- `modal(&open, title)`, `toast(text, kind)`
+- `modal(&open, title)`, `push_toast(text, kind)`
 - `tooltip(text)`, `tooltip_at(text, rect)`
 
 **Tables and charts**

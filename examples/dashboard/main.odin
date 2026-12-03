@@ -58,7 +58,7 @@ frame :: proc() {
 			ui.badge("Live", t.success)
 			ui.spacer()
 			ui.segmented(&range_i, RANGES)
-			if ui.button("Export", .Download) do ui.toast("Exported 10,000 orders to orders.csv", .Success)
+			if ui.button("Export", .Download) do ui.push_toast("Exported 10,000 orders to orders.csv", .Success)
 			ui.avatar("Stan Nikolov", 30)
 		}
 	}
@@ -105,7 +105,7 @@ sidebar :: proc() {
 		ui.label("9 of 14 days used", .Small_Muted)
 		ui.progress(9.0 / 14)
 		ui.space(2)
-		if ui.button("Upgrade", .Zap, .Primary, w = ui.FILL) do ui.toast("Thanks for upgrading!", .Success)
+		if ui.button("Upgrade", .Zap, .Primary, w = ui.FILL) do ui.push_toast("Thanks for upgrading!", .Success)
 	}
 }
 
