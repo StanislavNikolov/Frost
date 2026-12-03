@@ -116,7 +116,8 @@ begin_popup :: proc(id: ID, w: f32) -> bool {
 	h := state(id).f[3]
 	y := a.y + a.h + 4
 	if y + h > ctx.size.y - 8 && a.y - h - 4 > 8 do y = a.y - h - 4
-	begin_overlay(id, {clamp(a.x, 8, max(ctx.size.x - w - 8, 8)), y, w, h}, 30, 9, 5, 1)
+	// A click or right-click outside, or Escape, closes it (drawn once more this frame)
+	if begin_overlay(id, {clamp(a.x, 8, max(ctx.size.x - w - 8, 8)), y, w, h}, 30, 9, 5, 1) do close_popup()
 	return true
 }
 
