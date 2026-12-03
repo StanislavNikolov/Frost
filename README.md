@@ -52,6 +52,7 @@ Builds every example into `bin/` (pass `-debug` for debug builds):
 | `bin/editor .` | Code editor: tree, tabs, highlighting, find, ⌘P palette |
 | `bin/hello` | The program above |
 | `bin/viewport` | A drawjoy 3D scene inside the UI, with menus over it |
+| `bin/nvda` | What NVDA shares and Polymarket "close above" tokens are worth at each month-end price |
 
 `glass/` is a symlink to `../034-glass/glass`. It is frost's only dependency;
 the viewport example also needs [drawjoy](../042-drawjoy) next to this repo.

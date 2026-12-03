@@ -8,3 +8,8 @@ examples/*/gallery
 examples/*/chat
 examples/*/dashboard
 examples/*/editor
+examples/*/nvda
+examples/*/viewport
+examples/*/test
+examples/dashboard/dashboard-v*
+.DS_Store
