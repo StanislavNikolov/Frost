@@ -38,6 +38,7 @@ Text_Style :: struct {
 	ascii_adv:   [128]f32, // in em
 	kern:        []i16,    // lazily filled 96x96 ASCII kerning, KERN_UNKNOWN until asked
 	native:      bool,     // drawn by the OS text engine (see font_darwin.odin), no stb data
+	fallback:    bool,     // native, and the font the OS picked for runes the others lack
 	font:        Font,
 	weight:      Weight,
 }
@@ -171,7 +172,7 @@ sized_for :: proc(face: int, size_px: f32) -> ^Sized {
 	f := F.faces[face]
 	sz := new(Sized)
 	sz.scale = ctx.scale
-	native_sized_init(sz, f.font, f.weight, size_px / ctx.scale)
+	native_sized_init(sz, f, size_px / ctx.scale)
 	for &a in sz.adv do a = -1
 	sz.kern = make([]i16, 96*96)
 	// A monospace face has no pairs to ask about, and code is full of them.
@@ -230,6 +231,9 @@ resolve_rune :: #force_inline proc(face: int, r: rune) -> (int, i32) {
 	key := u64(face) << 32 | u64(u32(r))
 	if v, ok := F.runes[key]; ok do return int(v >> 32), i32(u32(v))
 	rf, rg := face, native_glyph(F.faces[face], r) if F.faces[face].native else ttf.FindGlyphIndex(&F.faces[face].info, r)
+	if rg == 0 && F.faces[face].native { // the OS knows which of its fonts has it
+		if fb := native_fallback(face, r); fb >= 0 do rf, rg = fb, native_glyph(F.faces[fb], r)
+	}
 	// Fallback fonts are big (Arial Unicode is 23 MB) and most text never
 	// needs them, so each one loads only when the ones before it lack a glyph.
 	paths := FALLBACK_PATHS
@@ -395,9 +399,9 @@ text_next :: #force_inline proc(it: ^Text_Iter) -> (r: rune, idx: int, x: f32, a
 	face, g = resolve_rune(it.face0, r)
 	if it.cell > 0 {
 		adv = it.cell
-	} else if it.sz != nil && face == it.face0 {
-		if it.prev >= 0 && it.prev_f == face do it.x += native_kern(it.sz, it.prev, r)
-		adv = native_adv(it.sz, r)
+	} else if F.faces[face].native {
+		if face == it.face0 && it.prev >= 0 && it.prev_f == face do it.x += native_kern(it.sz, it.prev, r)
+		adv = native_adv(it.sz if face == it.face0 else sized_for(face, it.size_px), r)
 	} else {
 		if it.prev >= 0 && it.prev_f == face {
 			it.x += kerning(face, it.prev, r, it.prev_g, g) * it.size_px
@@ -450,8 +454,8 @@ draw_text_raw :: proc(pos: [2]f32, h: f32, text: string, st: Text_Style, color: 
 		if px > clip[2] do break
 		ix := math.floor(px)
 		sub := int((px - ix) * SUBPIXEL)
-		native := it.sz != nil && face == it.face0
-		gl, has := get_glyph(face, g, it.size_px, 0 if it.sz != nil else it.emb_px, sub, it.sz if native else nil)
+		sz := it.sz if face == it.face0 else sized_for(face, it.size_px) if F.faces[face].native else nil
+		gl, has := get_glyph(face, g, it.size_px, 0 if it.sz != nil else it.emb_px, sub, sz)
 		if !has do continue
 		gx := ix + f32(gl.xoff)
 		gy := baseline + f32(gl.yoff)

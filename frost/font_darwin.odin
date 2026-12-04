@@ -21,6 +21,7 @@ foreign import CF "system:CoreFoundation.framework"
 @(private) NATIVE_TEXT :: true
 
 @(private) CGRect :: struct { x, y, w, h: f64 }
+@(private) CFRange :: struct { location, length: int }
 
 @(private, default_calling_convention="c")
 foreign CT {
@@ -33,6 +34,8 @@ foreign CT {
 	CTFontGetAscent                 :: proc(font: rawptr) -> f64 ---
 	CTFontGetDescent                :: proc(font: rawptr) -> f64 ---
 	CTLineCreateWithAttributedString :: proc(s: rawptr) -> rawptr ---
+	CTFontCreateForString           :: proc(font: rawptr, s: rawptr, range: CFRange) -> rawptr ---
+	CTFontCreateCopyWithAttributes  :: proc(font: rawptr, size: f64, matrix_: rawptr, attrs: rawptr) -> rawptr ---
 	CTLineGetTypographicBounds      :: proc(line: rawptr, ascent, descent, leading: ^f64) -> f64 ---
 }
 
@@ -52,6 +55,8 @@ foreign CG {
 @(private, default_calling_convention="c")
 foreign CF {
 	CFRelease :: proc(obj: rawptr) ---
+	CFEqual   :: proc(a, b: rawptr) -> b8 ---
+	CFStringCreateWithCharacters :: proc(alloc: rawptr, chars: [^]u16, n: int) -> rawptr ---
 	CFRetain  :: proc(obj: rawptr) -> rawptr ---
 }
 
@@ -75,8 +80,7 @@ native_font :: proc(font: Font, weight: Weight, points: f32) -> rawptr {
 @(private)
 native_face_init :: proc(f: ^Face) {
 	if gray_space == nil do gray_space = CGColorSpaceCreateDeviceGray()
-	REF :: 13
-	font := native_font(f.font, f.weight, REF)
+	font := f.info.userdata if f.fallback else native_font(f.font, f.weight, REF)
 	f.info.userdata = font // kept for glyph lookups
 	f.em = 1
 	f.ascent     = f32(CTFontGetAscent(font)) / REF
@@ -98,10 +102,38 @@ native_attrs :: proc(sz: ^Sized) {
 	sz.attrs = CFRetain(d)
 }
 
+@(private) REF :: 13 // the point size faces are measured at
+
 @(private)
-native_sized_init :: proc(sz: ^Sized, font: Font, weight: Weight, points: f32) {
-	sz.handle = native_font(font, weight, points)
+native_sized_init :: proc(sz: ^Sized, f: ^Face, points: f32) {
+	sz.handle = CTFontCreateCopyWithAttributes(f.info.userdata, f64(points), nil, nil) if f.fallback else native_font(f.font, f.weight, points)
 	native_attrs(sz)
+}
+
+// The face for the font the OS would draw r in when face lacks it, made
+// the first time that font is needed. -1 when no font has r.
+@(private)
+native_fallback :: proc(face: int, r: rune) -> int {
+	if r >= 0x10000 do return -1
+	ch := u16(r)
+	str := CFStringCreateWithCharacters(nil, &ch, 1)
+	font := CTFontCreateForString(F.faces[face].info.userdata, str, {0, 1})
+	CFRelease(str)
+	g: u16
+	if font == nil || !CTFontGetGlyphsForCharacters(font, &ch, &g, 1) {
+		if font != nil do CFRelease(font)
+		return -1
+	}
+	for f, i in F.faces do if f.fallback && CFEqual(f.info.userdata, font) {
+		CFRelease(font)
+		return i
+	}
+	f := new(Face)
+	f.native, f.fallback, f.font, f.weight = true, true, F.faces[face].font, F.faces[face].weight
+	f.info.userdata = font
+	native_face_init(f)
+	append(&F.faces, f)
+	return len(F.faces) - 1
 }
 
 @(private)
