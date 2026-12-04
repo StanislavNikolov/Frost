@@ -125,8 +125,11 @@ Context :: struct {
 	scroll_px:      [2]f32,
 	scroll_momentum: bool, // all of this frame's scrolling is momentum, after the fingers lifted
 	mods:           glass.Modifiers,
-	keys:           [dynamic]glass.Event, // this frame's Key_Down events; a consumed one has key == .none
-	text_input:     [dynamic]u8,
+	// This frame's key presses in order, each with the text it typed in char
+	// (0 if none). Text from an input method, with no key of its own, comes
+	// as a press of .none. A consumed press has key .none and char 0.
+	keys:           [dynamic]glass.Event,
+	text_input:     [dynamic]u8, // this frame's typed text, all of it
 
 	// Interaction
 	hot:            ID,
@@ -327,7 +330,7 @@ gather_input :: proc() {
 	ctx.mouse_pressed, ctx.mouse_released = {}, {}
 	clear(&ctx.keys)
 	clear(&ctx.text_input)
-	for e in w.events {
+	for e, i in w.events {
 		// frost follows one pointer; other fingers are ignored
 		pointer := e.pointer == w.pointer.id && e.button < 3
 		#partial switch e.kind {
@@ -342,6 +345,12 @@ gather_input :: proc() {
 		case .Text:
 			buf, n := utf8.encode_rune(e.char)
 			append(&ctx.text_input, ..buf[:n])
+			// glass sends a key's text right after the key.
+			if k := len(ctx.keys); k > 0 && i > 0 && w.events[i - 1].kind == .Key_Down && ctx.keys[k - 1].char == 0 {
+				ctx.keys[k - 1].char = e.char
+			} else {
+				append(&ctx.keys, glass.Event{kind = .Key_Down, char = e.char, modifiers = e.modifiers})
+			}
 		}
 	}
 
@@ -369,7 +378,7 @@ window_hit_test :: proc(pos: [2]f32) -> glass.Hit {
 }
 
 // Marks a key event as handled, so nothing later in the frame sees it.
-consume :: proc(e: ^glass.Event) { e.key = .none }
+consume :: proc(e: ^glass.Event) { e.key, e.char = .none, 0 }
 
 // True once per press (and per key repeat) of key, whatever the modifiers.
 // The event is consumed so later widgets in the frame do not see it.
@@ -1072,7 +1081,9 @@ script_step :: proc() {
 			if ctx.scroll_momentum do parts = parts[:len(parts) - 1]
 			ctx.scroll_px = {0, num(parts[1])} if len(parts) == 2 else {num(parts[1]), num(parts[2])}
 		case "type":
-			append(&ctx.text_input, strings.trim_prefix(step, "type "))
+			text := strings.trim_prefix(step, "type ")
+			append(&ctx.text_input, text)
+			for r in text do append(&ctx.keys, glass.Event{kind = .Key_Down, char = r})
 		case "key":
 			// "key primary shift Z": modifiers, then a glass.Key by name.
 			e := glass.Event{kind = .Key_Down}
