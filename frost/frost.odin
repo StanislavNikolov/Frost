@@ -123,6 +123,7 @@ Context :: struct {
 	mouse_released: [3]bool,
 	click_count:    int,
 	scroll_px:      [2]f32,
+	scroll_momentum: bool, // all of this frame's scrolling is momentum, after the fingers lifted
 	mods:           glass.Modifiers,
 	keys:           [dynamic]glass.Event, // this frame's Key_Down events; a consumed one has key == .none
 	text_input:     [dynamic]u8,
@@ -177,12 +178,49 @@ Context :: struct {
 	// title bar (unified_titlebar): x is the width to leave at the top left.
 	titlebar_inset: [2]f32,
 
+	// What the last frame cost, for F12: its time, what it allocated on
+	// the heap, and how much of the temp allocator it used. Frames slower
+	// than SLOW_MS are kept to count.
 	frame_ms:       f32,
+	frame_allocs:   Alloc_Counts,
+	frame_temp:     int,
+	slow:           [128]Slow_Frame, // a ring; the oldest is overwritten
+	slow_next:      int,
 	show_stats:     bool, // F12
 	script:         Script,
 }
 
 ctx: Context
+
+SLOW_MS     :: 8  // a frame slower than this is a lag spike: at 120 Hz it misses its refresh
+SLOW_WINDOW :: 10 // seconds that F12 counts them for
+
+Slow_Frame :: struct { at: f64, ms: f32 }
+
+// Heap allocations, counted by the allocator frost runs the app with.
+Alloc_Counts :: struct { allocs, frees, bytes: int }
+
+@(private)
+heap: struct { backing: runtime.Allocator, counts: Alloc_Counts }
+
+// Passes everything to the allocator underneath, counting as it goes. A
+// resize counts as an allocation of what it grows by.
+@(private)
+counting_allocator :: proc(data: rawptr, mode: runtime.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, runtime.Allocator_Error) {
+	#partial switch mode {
+	case .Alloc, .Alloc_Non_Zeroed:   heap.counts.allocs += 1; heap.counts.bytes += size
+	case .Resize, .Resize_Non_Zeroed: heap.counts.allocs += 1; heap.counts.bytes += max(size - old_size, 0)
+	case .Free:                       heap.counts.frees += 1
+	}
+	return heap.backing.procedure(heap.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+// Bytes in use in the temp allocator, if it is the runtime's own.
+@(private)
+temp_used :: proc() -> int {
+	if context.temp_allocator.procedure != runtime.default_temp_allocator_proc do return 0
+	return int((^runtime.Default_Temp_Allocator)(context.temp_allocator.data).arena.total_used)
+}
 
 // ---------------------------------------------------------------------------
 // Running
@@ -197,6 +235,10 @@ run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, 
 	ctx.user_init = init
 	ctx.before_draw = before_draw
 	ctx.start = tm.tick_now()
+	// The app runs with its allocations counted, for F12. The temp allocator
+	// stays as it is: the runtime's temp guards only work on its own.
+	heap.backing = context.allocator
+	context.allocator = {counting_allocator, nil}
 	if s := os.get_env("FROST_SCRIPT", context.allocator); s != "" {
 		ctx.script = {active = true, steps = strings.split(s, ";")}
 	}
@@ -231,6 +273,7 @@ render :: proc() -> bool {
 	ctx.dt = min(w.dt, 1.0/50)
 	ctx.redraw = false
 	ctx.wake_at = math.F64_MAX
+	heap.counts = {}
 	gather_input()
 	script_step()
 
@@ -250,6 +293,11 @@ render :: proc() -> bool {
 	if ctx.before_draw != nil do ctx.before_draw()
 	renderer_flush(w.size, ctx.theme.bg, F.atlas)
 	ctx.frame_ms = f32(tm.duration_milliseconds(tm.tick_since(t0)))
+	ctx.frame_allocs, ctx.frame_temp = heap.counts, temp_used()
+	if ctx.frame_ms > SLOW_MS {
+		ctx.slow[ctx.slow_next % len(ctx.slow)] = {ctx.time, ctx.frame_ms}
+		ctx.slow_next += 1
+	}
 	script_shot()
 	free_all(context.temp_allocator)
 
@@ -304,6 +352,7 @@ gather_input :: proc() {
 	// Scrolling: precise (touchpad) deltas are in pixels already, wheel
 	// notches are converted to a few lines' worth.
 	ctx.scroll_px = w.pointer.scroll_pixels / s + w.pointer.scroll_lines * 40
+	ctx.scroll_momentum = w.pointer.momentum
 }
 
 // glass asks this on a press: is that spot ours, or does it move the window?
@@ -1018,7 +1067,9 @@ script_step :: proc() {
 			ctx.mouse_pressed[b], ctx.mouse_released[b] = true, true
 			ctx.click_count = 2 if parts[0] == "dclick" else 1
 			sc.wait = 1
-		case "scroll": // "scroll DY" or "scroll DX DY"
+		case "scroll": // "scroll DY" or "scroll DX DY", then "momentum" for scrolling after the fingers lifted
+			ctx.scroll_momentum = parts[len(parts) - 1] == "momentum"
+			if ctx.scroll_momentum do parts = parts[:len(parts) - 1]
 			ctx.scroll_px = {0, num(parts[1])} if len(parts) == 2 else {num(parts[1]), num(parts[2])}
 		case "type":
 			append(&ctx.text_input, strings.trim_prefix(step, "type "))

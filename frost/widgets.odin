@@ -156,9 +156,14 @@ button :: proc(label: string, icon := Icon.None, style := Button_Style.Default, 
 	}
 	if label != "" do draw_text_in({x, r.y, tw + 2, r.h}, label, st, fg)
 	activated := res.clicked
-	if res.focused && !disabled && (key_pressed(.enter) || key_pressed(.space)) do activated = true
+	if keyed(res) && !disabled && (key_pressed(.enter) || key_pressed(.space)) do activated = true
 	return activated && !disabled
 }
+
+// Whether keys go to a focused button, check box or the like: only when
+// the focus came from the keyboard (Tab) and shows. A click focuses one too,
+// but Enter after it belongs to whatever the app does with Enter.
+keyed :: proc(res: Interaction) -> bool { return res.focused && ctx.focus_visible }
 
 // A square button with just an icon. Shows `tip` as a tooltip.
 icon_button :: proc(icon: Icon, tip: string = "", style := Button_Style.Ghost, size: f32 = 0, selected := false, color: Color = {}, loc := #caller_location) -> bool {
@@ -176,7 +181,7 @@ icon_button :: proc(icon: Icon, tip: string = "", style := Button_Style.Ghost, s
 	is := math.round(sz * 0.56)
 	draw_icon(icon, {r.x + (r.w - is) / 2, r.y + (r.h - is) / 2, is, is}, fg, 1.75)
 	if tip != "" do tooltip(tip)
-	return res.clicked || (res.focused && (key_pressed(.enter) || key_pressed(.space)))
+	return res.clicked || (keyed(res) && (key_pressed(.enter) || key_pressed(.space)))
 }
 
 // Underlined clickable text.
@@ -217,7 +222,7 @@ checkbox :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	B :: 16
 	r := place({B + (8 + tw if label != "" else 0), max(B, line_height(st)) + 4})
 	res := interact(id, r, true)
-	changed := res.clicked || (res.focused && key_pressed(.space))
+	changed := res.clicked || (keyed(res) && key_pressed(.space))
 	if changed do value^ = !value^
 	on := anim(id, 0, 1 if value^ else 0, 30)
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
@@ -241,7 +246,7 @@ radio :: proc(label: string, selected: ^int, value: int, loc := #caller_location
 	B :: 16
 	r := place({B + (8 + tw if label != "" else 0), max(B, line_height(st)) + 4})
 	res := interact(id, r, true)
-	changed := (res.clicked || (res.focused && key_pressed(.space))) && selected^ != value
+	changed := (res.clicked || (keyed(res) && key_pressed(.space))) && selected^ != value
 	if changed do selected^ = value
 	on := anim(id, 0, 1 if selected^ == value else 0, 30)
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
@@ -264,7 +269,7 @@ toggle :: proc(label: string, value: ^bool, loc := #caller_location) -> bool {
 	TH :: 18
 	r := place({TW + (10 + tw if label != "" else 0), TH + 6})
 	res := interact(id, r, true)
-	changed := res.clicked || (res.focused && key_pressed(.space))
+	changed := res.clicked || (keyed(res) && key_pressed(.space))
 	if changed do value^ = !value^
 	on := anim(id, 0, 1 if value^ else 0, 20)
 	hv := anim(id, 1, 1 if res.hovered else 0, 26)
@@ -635,7 +640,7 @@ dropdown :: proc(selected: ^int, options: []string, w: f32 = 200, placeholder :=
 	r := place({w if w > 0 else 160, t.control_h}, w)
 	res := interact(id, r, true)
 	open := ctx.popup == id
-	if res.pressed || (res.focused && !open && (key_pressed(.enter) || key_pressed(.space) || key_pressed(.arrow_down))) {
+	if res.pressed || (keyed(res) && !open && (key_pressed(.enter) || key_pressed(.space) || key_pressed(.arrow_down))) {
 		if open do close_popup()
 		else do open_popup(id, r)
 		open = ctx.popup == id

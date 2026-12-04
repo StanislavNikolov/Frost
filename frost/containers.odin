@@ -378,15 +378,48 @@ cell_badge :: proc(s: string, color: Color) {
 // ---------------------------------------------------------------------------
 // Diagnostics (F12)
 
+// The last frame's time and what it allocated, what it drew, and the lag
+// spikes of the last SLOW_WINDOW seconds: frames slower than SLOW_MS.
 @(private)
 draw_stats :: proc() {
 	pl, pc := set_layer(.Debug)
 	defer restore_layer(pl, pc)
-	s := fmt.tprintf("frame %.2f ms  ·  %d prims  ·  %d glyphs  ·  %d widgets", ctx.frame_ms, R.count, len(F.glyphs), len(ctx.hits_prev))
+	a := ctx.frame_allocs
+	slow := 0
+	oldest := ctx.time
+	worst_ms: f32
+	for f in ctx.slow {
+		if f.ms == 0 || ctx.time - f.at > SLOW_WINDOW do continue
+		slow += 1
+		worst_ms = max(worst_ms, f.ms)
+		oldest = min(oldest, f.at)
+	}
+	if slow > 0 do wake_after(oldest + SLOW_WINDOW - ctx.time + 0.01) // the count drops as they age
+	lines := [3]string{
+		fmt.tprintf("frame %.2f ms  ·  %d allocs, %s  ·  %d frees  ·  temp %s", ctx.frame_ms, a.allocs, bytes(a.bytes), a.frees, bytes(ctx.frame_temp)),
+		fmt.tprintf("%d prims  ·  %d glyphs  ·  %d widgets", R.count, len(F.glyphs), len(ctx.hits_prev)),
+		fmt.tprintf("no frames over %d ms in the last %d s", SLOW_MS, SLOW_WINDOW) if slow == 0 else
+		fmt.tprintf("%d%s frame%s over %d ms in the last %d s, the worst %.1f ms", slow, "+" if slow == len(ctx.slow) else "", "" if slow == 1 else "s", SLOW_MS, SLOW_WINDOW, worst_ms),
+	}
 	st := Text_Style{size = 11.5, weight = .Medium, font = .Mono}
-	w := measure_text(s, st) + 20
-	r := Rect{ctx.size.x - w - 10, 10, w, 26}
+	w: f32
+	for l in lines do w = max(w, measure_text(l, st))
+	LH :: f32(18)
+	r := Rect{ctx.size.x - w - 30, 10, w + 20, LH * len(lines) + 10}
 	draw_shadow(r, 7, 10, {0, 0, 0, 80})
 	draw_box(r, {0x14, 0x15, 0x19, 235}, 7, 1, {255, 255, 255, 25})
-	draw_text_in(r, s, st, {0xB8, 0xF5, 0xC8, 255}, .Center)
+	for l, i in lines {
+		c := Color{0xB8, 0xF5, 0xC8, 255}
+		if i == 2 && slow > 0 do c = {0xFF, 0xC8, 0x6B, 255}
+		draw_text_in({r.x + 10, r.y + 5 + LH * f32(i), w, LH}, l, st, c)
+	}
+}
+
+@(private)
+bytes :: proc(n: int) -> string {
+	switch {
+	case n < 1024:        return fmt.tprintf("%d B", n)
+	case n < 1024 * 1024: return fmt.tprintf("%.1f KB", f64(n) / 1024)
+	case:                 return fmt.tprintf("%.1f MB", f64(n) / (1024 * 1024))
+	}
 }
