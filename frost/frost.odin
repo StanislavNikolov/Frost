@@ -26,6 +26,7 @@ import tm "core:time"
 import "core:math"
 import "core:os"
 import "core:strings"
+import "core:fmt"
 import "core:strconv"
 import "core:hash"
 import "core:reflect"
@@ -277,6 +278,10 @@ render :: proc() -> bool {
 	t0 := tm.tick_now()
 	ctx.time = tm.duration_seconds(tm.tick_diff(ctx.start, t0))
 	ctx.dt = min(w.dt, 1.0/50)
+	if ctx.script.record != nil {
+		ctx.script.clock += 1.0/60
+		ctx.time, ctx.dt = ctx.script.clock, 1.0/60
+	}
 	ctx.redraw = false
 	ctx.wake_at = math.F64_MAX
 	heap.counts = {}
@@ -306,7 +311,7 @@ render :: proc() -> bool {
 	}
 	// Asked for at once, this frame should have come one refresh after the
 	// last; each one more it took is a refresh that showed the old frame.
-	if ctx.wanted_next && w.refresh > 0 {
+	if ctx.wanted_next && w.refresh > 0 && ctx.script.record == nil {
 		if missed := int(math.round(w.dt / w.refresh)) - 1; missed > 0 {
 			ctx.slow[ctx.slow_next % len(ctx.slow)] = {ctx.time, 0, missed}
 			ctx.slow_next += 1
@@ -1046,6 +1051,12 @@ remaining :: proc() -> Rect {
 // ---------------------------------------------------------------------------
 // Scripted input and screenshots, for tests and docs:
 //   FROST_SCRIPT="wait 3; move 100 200; click; type hello; key enter; shot out.png; quit"
+//
+// "record FILE" appends every frame from then on to FILE, as raw RGBA rows
+// top-down, until "stop"; the size goes to stderr. While it records, the
+// clock runs at exactly 1/60 s a frame however long a frame takes to save,
+// so the animations come out smooth:
+//   ffmpeg -f rawvideo -pix_fmt rgba -s WxH -r 60 -i FILE out.mp4
 
 @(private) Script :: struct {
 	active: bool,
@@ -1055,6 +1066,8 @@ remaining :: proc() -> Rect {
 	shot:   string,
 	moved:  bool,     // the script owns the pointer from its first move on
 	mouse:  [2]f32,
+	record: ^os.File, // every frame goes here, from "record" to "stop"
+	clock:  f64,      // the time while recording
 }
 
 // Runs the script up to its next step that needs a frame to pass. The steps
@@ -1124,6 +1137,20 @@ script_step :: proc() {
 			sc.wait = 3
 		case "shot":
 			sc.shot = strings.clone(parts[1])
+		case "record":
+			// The size first: FILE can be a pipe to an encoder that needs it,
+			// and opening a pipe waits for the other end.
+			fmt.eprintf("frost: recording %dx%d\n", int(ctx.window.size.x), int(ctx.window.size.y))
+			f, err := os.open(parts[1], {.Write, .Create, .Trunc}, os.Permissions_Default_File)
+			if err != nil {
+				fmt.eprintln("frost: can't record to", parts[1], err)
+				continue
+			}
+			sc.record, sc.clock = f, ctx.time
+		case "stop":
+			if sc.record != nil do os.close(sc.record)
+			sc.record = nil
+			continue
 		case "quit":
 			os.exit(0)
 		}
@@ -1136,7 +1163,7 @@ script_step :: proc() {
 @(private)
 script_shot :: proc() {
 	sc := &ctx.script
-	if sc.shot == "" do return
+	if sc.shot == "" && sc.record == nil do return
 	w, h := i32(ctx.window.size.x), i32(ctx.window.size.y)
 	pixels := make([]u8, int(w * h * 4), context.temp_allocator)
 	gl.PixelStorei(gl.PACK_ALIGNMENT, 1)
@@ -1146,6 +1173,7 @@ script_shot :: proc() {
 	row := int(w * 4)
 	rgba := make([]u8, len(pixels), context.temp_allocator)
 	for y in 0..<int(h) do copy(rgba[y*row:][:row], pixels[(int(h)-1-y)*row:][:row])
-	save_png(strings.clone_to_cstring(sc.shot, context.temp_allocator), w, h, rgba)
+	if sc.record != nil do os.write(sc.record, rgba)
+	if sc.shot != "" do save_png(strings.clone_to_cstring(sc.shot, context.temp_allocator), w, h, rgba)
 	sc.shot = ""
 }
