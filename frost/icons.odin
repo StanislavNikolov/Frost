@@ -13,7 +13,7 @@ Icon :: enum u8 {
 	Calendar, Clock, Download, Upload, Filter, Smile, Code, Terminal, Message, Inbox, Logout,
 	Refresh, Arrow_Up, Arrow_Down, Arrow_Left, Arrow_Right, Lock, Eye, Mail, Sidebar, Zap,
 	Globe, Play, Pause, Mic, Image, Database, Trending_Up, Trending_Down, Video, Circle, Dot,
-	Attach, At, Layers, Box, Split,
+	Attach, At, Layers, Box, Split, Split_Down,
 }
 
 @(private="file") I: struct { o: [2]f32, k: f32, w: f32, c: Color }
@@ -194,6 +194,7 @@ draw_icon :: proc(icon: Icon, r: Rect, color: Color, stroke: f32 = 2) {
 	case .Layers:        Poly({12, 3}, {21.5, 8}, {12, 13}, {2.5, 8}, {12, 3}); Poly({2.5, 12.5}, {12, 17.5}, {21.5, 12.5}); Poly({2.5, 16.5}, {12, 21.5}, {21.5, 16.5})
 	case .Box:           Poly({12, 2.5}, {20.5, 7}, {20.5, 17}, {12, 21.5}, {3.5, 17}, {3.5, 7}, {12, 2.5}); Poly({3.5, 7}, {12, 11.5}, {20.5, 7}); L(12, 11.5, 12, 21.5)
 	case .Split:         B(3, 4, 18, 16, 2.5); L(12, 4, 12, 20)
+	case .Split_Down:    B(3, 4, 18, 16, 2.5); L(3, 12, 21, 12)
 	}
 	_ = Fill
 }

@@ -1018,8 +1018,8 @@ script_step :: proc() {
 			ctx.mouse_pressed[b], ctx.mouse_released[b] = true, true
 			ctx.click_count = 2 if parts[0] == "dclick" else 1
 			sc.wait = 1
-		case "scroll":
-			ctx.scroll_px.y = num(parts[1])
+		case "scroll": // "scroll DY" or "scroll DX DY"
+			ctx.scroll_px = {0, num(parts[1])} if len(parts) == 2 else {num(parts[1]), num(parts[2])}
 		case "type":
 			append(&ctx.text_input, strings.trim_prefix(step, "type "))
 		case "key":
