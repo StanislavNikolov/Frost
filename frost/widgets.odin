@@ -442,12 +442,14 @@ draw_avatar :: proc(r: Rect, name: string, color: Color = {}, online := -1) {
 	}
 }
 
-// Keyboard shortcut hint, like a key cap.
+// Keyboard shortcut hint, like a key cap. As tall as a line of body text,
+// so a row with one is no taller than a row without.
 kbd :: proc(s: string) {
 	t := &ctx.theme
 	st := Text_Style{size = 11, weight = .Medium}
 	tw := measure_text(s, st)
-	r := place({max(tw + 10, 20), 20})
+	h := line_height(text_style(.Body))
+	r := place({max(tw + 10, h), h})
 	if !t.dark do draw_shadow(r, 5, 1, {0, 0, 8, 22}, {0, 1})
 	draw_box(r, Color{255, 255, 255, 16} if t.dark else Color{255, 255, 255, 255}, 5, 1, t.border_strong)
 	draw_text_in(r, s, st, t.text_muted, .Center)
