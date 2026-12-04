@@ -4,7 +4,7 @@ package frost
 /*
 On macOS the UI fonts are drawn by Core Text, so text is the real system
 font: true weights, the optical size and tracking Apple designed for each
-point size, and SF Mono at its regular weight. frost still does its own
+point size, and Menlo for monospace. frost still does its own
 layout and caching; Core Text is asked three things, each once per glyph or
 pair: which glyph a rune maps to, how wide a short run is, and the coverage
 bitmap of a glyph.
@@ -27,6 +27,7 @@ foreign CT {
 	kCTFontAttributeName: rawptr
 	CTFontGetGlyphsForCharacters    :: proc(font: rawptr, chars: [^]u16, glyphs: [^]u16, count: int) -> bool ---
 	CTFontGetBoundingRectsForGlyphs :: proc(font: rawptr, orientation: u32, glyphs: [^]u16, rects: [^]CGRect, count: int) -> CGRect ---
+	CTFontGetAdvancesForGlyphs      :: proc(font: rawptr, orientation: u32, glyphs: [^]u16, advances: [^][2]f64, count: int) -> f64 ---
 	CTFontDrawGlyphs                :: proc(font: rawptr, glyphs: [^]u16, positions: [^][2]f64, count: uint, ctx: rawptr) ---
 	CTFontGetCapHeight              :: proc(font: rawptr) -> f64 ---
 	CTFontGetAscent                 :: proc(font: rawptr) -> f64 ---
@@ -61,8 +62,10 @@ native_font :: proc(font: Font, weight: Weight, points: f32) -> rawptr {
 	W := [Weight]f64{.Regular = 0, .Medium = 0.23, .Semibold = 0.3, .Bold = 0.4} // NSFontWeight
 	cls := cast(^NS.Object)intrinsics.objc_find_class("NSFont")
 	f: rawptr
-	if font == .Mono {
-		f = intrinsics.objc_send(rawptr, cls, "monospacedSystemFontOfSize:weight:", f64(points), W[weight])
+	if font == .Mono { // Menlo has two weights: Medium is its Regular, Semibold its Bold
+		name := intrinsics.objc_send(rawptr, cast(^NS.Object)intrinsics.objc_find_class("NSString"), "stringWithUTF8String:", cstring("Menlo-Bold" if weight >= .Semibold else "Menlo-Regular"))
+		f = intrinsics.objc_send(rawptr, cls, "fontWithName:size:", name, f64(points))
+		if f == nil do f = intrinsics.objc_send(rawptr, cls, "monospacedSystemFontOfSize:weight:", f64(points), W[weight])
 	} else {
 		f = intrinsics.objc_send(rawptr, cls, "systemFontOfSize:weight:", f64(points), W[weight])
 	}
@@ -113,6 +116,17 @@ native_glyph :: proc(f: ^Face, r: rune) -> i32 {
 // its tracking and kerning.
 @(private)
 native_width :: proc(sz: ^Sized, runes: []rune) -> f32 {
+	// A lone non-ASCII rune: the advance of the glyph we draw for it. A line
+	// may lay out a localized form instead (Bulgarian т is as wide as m),
+	// which would leave gaps around the plain glyph.
+	if len(runes) == 1 && runes[0] >= 128 && runes[0] < 0x10000 {
+		ch, g := u16(runes[0]), u16(0)
+		if CTFontGetGlyphsForCharacters(sz.handle, &ch, &g, 1) {
+			adv: [2]f64
+			CTFontGetAdvancesForGlyphs(sz.handle, 0, &g, &adv, 1)
+			return f32(adv.x) * sz.scale
+		}
+	}
 	buf: [8]u16
 	n := 0
 	for r in runes do if r < 0x10000 && n < len(buf) { buf[n] = u16(r); n += 1 }

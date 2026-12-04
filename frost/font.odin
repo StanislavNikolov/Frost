@@ -24,6 +24,7 @@ Text_Style :: struct {
 	size:   f32,
 	weight: Weight,
 	font:   Font,
+	cell:   f32, // when set, every character advances this much: a grid, as a terminal draws
 }
 
 @(private) Face :: struct {
@@ -81,7 +82,7 @@ Text_Style :: struct {
 when ODIN_OS == .Darwin {
 	@(private) SANS_PATHS     :: []string{"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/HelveticaNeue.ttc"}
 	@(private) SANS_BOLD      :: []string{}
-	@(private) MONO_PATHS     :: []string{"/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc"}
+	@(private) MONO_PATHS     :: []string{"/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/SFNSMono.ttf"}
 	@(private) FALLBACK_PATHS :: []string{"/System/Library/Fonts/Apple Symbols.ttf", "/Library/Fonts/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"}
 } else when ODIN_OS == .Windows {
 	@(private) SANS_PATHS     :: []string{`C:\Windows\Fonts\segoeui.ttf`, `C:\Windows\Fonts\arial.ttf`}
@@ -355,6 +356,7 @@ Text_Iter :: struct {
 	prev_g:   i32,
 	prev_f:   int,
 	sz:       ^Sized, // set when face0 is native
+	cell:     f32,    // fixed advance in physical pixels, or 0
 }
 
 @(private)
@@ -365,6 +367,7 @@ text_iter :: proc(text: string, st: Text_Style) -> Text_Iter {
 		text = text, face0 = face0, size_px = size_px,
 		emb_px = F.embolden[st.font][st.weight] * size_px, prev = -1, prev_f = -1,
 		sz = sized_for(face0, size_px) if F.faces[face0].native else nil,
+		cell = st.cell * ctx.scale,
 	}
 }
 
@@ -390,7 +393,9 @@ text_next :: #force_inline proc(it: ^Text_Iter) -> (r: rune, idx: int, x: f32, a
 		return r, idx, x, adv, face, 0, true
 	}
 	face, g = resolve_rune(it.face0, r)
-	if it.sz != nil && face == it.face0 {
+	if it.cell > 0 {
+		adv = it.cell
+	} else if it.sz != nil && face == it.face0 {
 		if it.prev >= 0 && it.prev_f == face do it.x += native_kern(it.sz, it.prev, r)
 		adv = native_adv(it.sz, r)
 	} else {
@@ -418,6 +423,13 @@ measure_text :: proc(text: string, st: Text_Style) -> f32 {
 // Height of one line of text for a style, in logical units.
 line_height :: proc(st: Text_Style) -> f32 {
 	return math.ceil(st.size * 1.4)
+}
+
+// The font's own line height for a style, ascent to descent, in logical
+// units: what a terminal uses for its rows.
+font_line_height :: proc(st: Text_Style) -> f32 {
+	f := F.faces[F.family[st.font][st.weight]]
+	return (f.ascent - f.descent) * style_px(st) / ctx.scale
 }
 
 // Draws one line of text. pos is the top-left of a line box of height h; the
