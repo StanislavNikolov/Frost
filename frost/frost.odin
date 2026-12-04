@@ -236,8 +236,9 @@ temp_used :: proc() -> int {
 // init, if given, runs once after the GL context exists. before_draw, if
 // given, runs once per frame drawn, after frame has settled and before frost
 // draws: render what draw_image shows (a 3D view, say) there, since frame
-// itself may run more than once.
-run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, init: proc() = nil, before_draw: proc() = nil, unified_titlebar := false) {
+// itself may run more than once. titlebar_height, with unified_titlebar, is the
+// height of your own top bar: the macOS window buttons sit in its middle.
+run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, init: proc() = nil, before_draw: proc() = nil, unified_titlebar := false, titlebar_height: f32 = 0) {
 	ctx.user_frame = frame
 	ctx.user_init = init
 	ctx.before_draw = before_draw
@@ -250,7 +251,7 @@ run :: proc(title: string, frame: proc(), width: f32 = 1180, height: f32 = 760, 
 		ctx.script = {active = true, steps = strings.split(s, ";")}
 	}
 	// No depth buffer and no MSAA: shapes and text are antialiased in the shader.
-	ctx.window = glass.create_window(setup, render, {title = title, size = {width, height}, unified_titlebar = unified_titlebar})
+	ctx.window = glass.create_window(setup, render, {title = title, size = {width, height}, unified_titlebar = unified_titlebar, titlebar_height = titlebar_height})
 	ctx.window.hit_test = window_hit_test
 	glass.run()
 }
