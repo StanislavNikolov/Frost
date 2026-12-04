@@ -92,21 +92,25 @@ void main() {
 	v_color = i_color;
 	v_uv = vec2(0.0);
 	v_uvr = i_uv;
+	// Quads are trimmed to their clip rect: what is clipped away costs
+	// nothing, not even a discarded fragment. min/max rather than clamp,
+	// which is undefined for an empty clip; that quad just has no area.
+	vec2 clo = i_clip.xy, chi = i_clip.zw;
 	if (i_kind == 0u || i_kind == 2u) {
 		vec2 lo = i_a.xy, hi = i_a.zw;
 		v_rect = vec4((lo + hi) * 0.5, (hi - lo) * 0.5);
-		p = mix(lo - 1.0, hi + 1.0, corner);
+		p = min(max(mix(lo - 1.0, hi + 1.0, corner), clo), chi);
 		vec2 t = (p - lo) / max(hi - lo, vec2(1e-3));
 		v_uv = mix(i_uv.xy, i_uv.zw, t);
 		v_color = mix(i_color, i_color2, clamp(t.y, 0.0, 1.0));
 	} else if (i_kind == 1u) {
-		p = mix(i_a.xy, i_a.zw, corner);
-		v_uv = mix(i_uv.xy, i_uv.zw, corner);
+		p = min(max(mix(i_a.xy, i_a.zw, corner), clo), chi);
+		v_uv = mix(i_uv.xy, i_uv.zw, (p - i_a.xy) / max(i_a.zw - i_a.xy, vec2(1e-3)));
 	} else if (i_kind == 5u) {
 		vec2 lo = i_a.xy, hi = i_a.zw;
 		float pad = i_b.y * 3.0 + 1.0;
 		v_rect = vec4((lo + hi) * 0.5, (hi - lo) * 0.5);
-		p = mix(lo - pad, hi + pad, corner);
+		p = min(max(mix(lo - pad, hi + pad, corner), clo), chi);
 	} else if (i_kind == 3u) {
 		vec2 a = i_a.xy, b = i_a.zw;
 		float w = max(i_b.x, 1.0) * 0.5 + 1.0;
@@ -115,6 +119,7 @@ void main() {
 		vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
 		vec2 n = vec2(-dir.y, dir.x);
 		p = a + dir * mix(-w, len + w, corner.x) + n * mix(-w, w, corner.y);
+		if (dir.x == 0.0 || dir.y == 0.0) p = min(max(p, clo), chi); // a slanted one would bend
 		v_rect = vec4(a, b);
 	} else {
 		p = vid == 0 ? i_a.xy : vid == 1 ? i_a.zw : i_b.xy;
@@ -288,6 +293,32 @@ push_prim :: #force_inline proc(p: Prim, bounds: [4]f32) {
 	p := p
 	p.clip = c
 	append(&R.layers[R.layer], p)
+}
+
+// push_prim, but clipped to clip as well.
+@(private)
+push_prim_clipped :: proc(p: Prim, bounds, clip: [4]f32) {
+	saved := R.clip
+	c := saved
+	R.clip = {max(c[0], clip[0]), max(c[1], clip[1]), min(c[2], clip[2]), min(c[3], clip[3])}
+	if R.clip[0] < R.clip[2] && R.clip[1] < R.clip[3] do push_prim(p, bounds)
+	R.clip = saved
+}
+
+// push_prim, leaving out the middle: the prim is drawn as up to four bands
+// of bounds around hole. Where a prim draws nothing, or what is drawn there
+// is covered anyway, the hole is pixels not shaded.
+@(private)
+push_hollow :: proc(p: Prim, bounds, hole: [4]f32) {
+	h := [4]f32{max(hole[0], bounds[0]), max(hole[1], bounds[1]), min(hole[2], bounds[2]), min(hole[3], bounds[3])}
+	if h[2] <= h[0] || h[3] <= h[1] {
+		push_prim(p, bounds)
+		return
+	}
+	push_prim_clipped(p, bounds, {bounds[0], bounds[1], bounds[2], h[1]}) // above
+	push_prim_clipped(p, bounds, {bounds[0], h[3], bounds[2], bounds[3]}) // below
+	push_prim_clipped(p, bounds, {bounds[0], h[1], h[0], h[3]})           // left
+	push_prim_clipped(p, bounds, {h[2], h[1], bounds[2], h[3]})           // right
 }
 
 @(private)

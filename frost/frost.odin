@@ -183,8 +183,11 @@ Context :: struct {
 
 	// What the last frame cost, for F12: its time, what it allocated on
 	// the heap, and how much of the temp allocator it used. Frames slower
-	// than SLOW_MS are kept to count.
+	// than SLOW_MS are kept to count, and so are refreshes that showed no
+	// new frame when one was wanted: what looks choppy, whatever the cause,
+	// the GPU's included, which no CPU time shows.
 	frame_ms:       f32,
+	wanted_next:    bool, // the last frame asked for the next one at once
 	frame_allocs:   Alloc_Counts,
 	frame_temp:     int,
 	slow:           [128]Slow_Frame, // a ring; the oldest is overwritten
@@ -198,7 +201,7 @@ ctx: Context
 SLOW_MS     :: 8  // a frame slower than this is a lag spike: at 120 Hz it misses its refresh
 SLOW_WINDOW :: 10 // seconds that F12 counts them for
 
-Slow_Frame :: struct { at: f64, ms: f32 }
+Slow_Frame :: struct { at: f64, ms: f32, missed: int } // missed: refreshes, for ms == 0
 
 // Heap allocations, counted by the allocator frost runs the app with.
 Alloc_Counts :: struct { allocs, frees, bytes: int }
@@ -298,13 +301,22 @@ render :: proc() -> bool {
 	ctx.frame_ms = f32(tm.duration_milliseconds(tm.tick_since(t0)))
 	ctx.frame_allocs, ctx.frame_temp = heap.counts, temp_used()
 	if ctx.frame_ms > SLOW_MS {
-		ctx.slow[ctx.slow_next % len(ctx.slow)] = {ctx.time, ctx.frame_ms}
+		ctx.slow[ctx.slow_next % len(ctx.slow)] = {ctx.time, ctx.frame_ms, 0}
 		ctx.slow_next += 1
+	}
+	// Asked for at once, this frame should have come one refresh after the
+	// last; each one more it took is a refresh that showed the old frame.
+	if ctx.wanted_next && w.refresh > 0 {
+		if missed := int(math.round(w.dt / w.refresh)) - 1; missed > 0 {
+			ctx.slow[ctx.slow_next % len(ctx.slow)] = {ctx.time, 0, missed}
+			ctx.slow_next += 1
+		}
 	}
 	script_shot()
 	free_all(context.temp_allocator)
 
-	if ctx.redraw || ctx.script.active {
+	ctx.wanted_next = ctx.redraw || ctx.script.active
+	if ctx.wanted_next {
 		glass.request_frame(w, 0)
 	} else if ctx.wake_at < math.F64_MAX {
 		glass.request_frame(w, f32(max(ctx.wake_at - ctx.time, 0.001)))

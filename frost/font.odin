@@ -25,7 +25,15 @@ Text_Style :: struct {
 	weight: Weight,
 	font:   Font,
 	cell:   f32, // when set, every character advances this much: a grid, as a terminal draws
+	// When set, the text is laid out and drawn zoom times bigger, from its
+	// glyphs at size scaled. For text whose size is animating: at each
+	// frame's own size every glyph would be rasterized again, every frame.
+	// Scaled glyphs are a little soft, so set it only while it moves.
+	zoom:   f32,
 }
+
+@(private)
+zoom_of :: #force_inline proc(st: Text_Style) -> f32 { return st.zoom if st.zoom > 0 else 1 }
 
 @(private) Face :: struct {
 	info:        ttf.fontinfo,
@@ -361,6 +369,7 @@ Text_Iter :: struct {
 	prev_f:   int,
 	sz:       ^Sized, // set when face0 is native
 	cell:     f32,    // fixed advance in physical pixels, or 0
+	zoom:     f32,    // x and advances are zoom times those of the glyphs at size_px
 }
 
 @(private)
@@ -372,6 +381,7 @@ text_iter :: proc(text: string, st: Text_Style) -> Text_Iter {
 		emb_px = F.embolden[st.font][st.weight] * size_px, prev = -1, prev_f = -1,
 		sz = sized_for(face0, size_px) if F.faces[face0].native else nil,
 		cell = st.cell * ctx.scale,
+		zoom = zoom_of(st),
 	}
 }
 
@@ -390,7 +400,7 @@ text_next :: #force_inline proc(it: ^Text_Iter) -> (r: rune, idx: int, x: f32, a
 	it.i += size
 	if r == '\t' {
 		face = it.face0
-		adv = F.faces[face].ascii_adv[' '] * it.size_px * 4
+		adv = F.faces[face].ascii_adv[' '] * it.size_px * 4 * it.zoom
 		x = it.x
 		it.x += adv
 		it.prev = -1
@@ -400,13 +410,13 @@ text_next :: #force_inline proc(it: ^Text_Iter) -> (r: rune, idx: int, x: f32, a
 	if it.cell > 0 {
 		adv = it.cell
 	} else if F.faces[face].native {
-		if face == it.face0 && it.prev >= 0 && it.prev_f == face do it.x += native_kern(it.sz, it.prev, r)
-		adv = native_adv(it.sz if face == it.face0 else sized_for(face, it.size_px), r)
+		if face == it.face0 && it.prev >= 0 && it.prev_f == face do it.x += native_kern(it.sz, it.prev, r) * it.zoom
+		adv = native_adv(it.sz if face == it.face0 else sized_for(face, it.size_px), r) * it.zoom
 	} else {
 		if it.prev >= 0 && it.prev_f == face {
-			it.x += kerning(face, it.prev, r, it.prev_g, g) * it.size_px
+			it.x += kerning(face, it.prev, r, it.prev_g, g) * it.size_px * it.zoom
 		}
-		adv = glyph_advance(face, r, g) * it.size_px + (it.emb_px if it.sz == nil else 0)
+		adv = (glyph_advance(face, r, g) * it.size_px + (it.emb_px if it.sz == nil else 0)) * it.zoom
 	}
 	x = it.x
 	it.x += adv
@@ -426,14 +436,14 @@ measure_text :: proc(text: string, st: Text_Style) -> f32 {
 
 // Height of one line of text for a style, in logical units.
 line_height :: proc(st: Text_Style) -> f32 {
-	return math.ceil(st.size * 1.4)
+	return math.ceil(st.size * zoom_of(st) * 1.4)
 }
 
 // The font's own line height for a style, ascent to descent, in logical
 // units: what a terminal uses for its rows.
 font_line_height :: proc(st: Text_Style) -> f32 {
 	f := F.faces[F.family[st.font][st.weight]]
-	return (f.ascent - f.descent) * style_px(st) / ctx.scale
+	return (f.ascent - f.descent) * style_px(st) * zoom_of(st) / ctx.scale
 }
 
 // Draws one line of text. pos is the top-left of a line box of height h; the
@@ -444,7 +454,9 @@ draw_text_raw :: proc(pos: [2]f32, h: f32, text: string, st: Text_Style, color: 
 	it := text_iter(text, st)
 	face0 := F.faces[it.face0]
 	x0 := pos.x * s
-	baseline := math.round((pos.y + h * 0.5) * s + face0.cap_height * it.size_px * 0.5)
+	k := it.zoom
+	baseline := (pos.y + h * 0.5) * s + face0.cap_height * it.size_px * k * 0.5
+	if k == 1 do baseline = math.round(baseline)
 	clip := R.clip
 	for {
 		r, _, x, _, face, g, ok := text_next(&it)
@@ -452,21 +464,22 @@ draw_text_raw :: proc(pos: [2]f32, h: f32, text: string, st: Text_Style, color: 
 		if r <= ' ' do continue
 		px := x0 + x
 		if px > clip[2] do break
-		ix := math.floor(px)
+		// Zoomed, glyphs land between pixels anyway: one subpixel offset will do.
+		ix := math.floor(px) if k == 1 else px
 		sub := int((px - ix) * SUBPIXEL)
 		sz := it.sz if face == it.face0 else sized_for(face, it.size_px) if F.faces[face].native else nil
 		gl, has := get_glyph(face, g, it.size_px, 0 if it.sz != nil else it.emb_px, sub, sz)
 		if !has do continue
-		gx := ix + f32(gl.xoff)
-		gy := baseline + f32(gl.yoff)
+		gx := ix + f32(gl.xoff) * k
+		gy := baseline + f32(gl.yoff) * k
 		gw, gh := f32(gl.w), f32(gl.h)
 		INV :: 1.0 / f32(ATLAS_SIZE)
 		push_prim(Prim{
 			kind = .Glyph,
-			a = {gx, gy, gx + gw, gy + gh},
+			a = {gx, gy, gx + gw * k, gy + gh * k},
 			uv = {f32(gl.x) * INV, f32(gl.y) * INV, (f32(gl.x) + gw) * INV, (f32(gl.y) + gh) * INV},
 			color = color,
-		}, {gx, gy, gx + gw, gy + gh})
+		}, {gx, gy, gx + gw * k, gy + gh * k})
 	}
 	return it.x / s
 }
@@ -545,6 +558,7 @@ wrap_text_cached :: proc(text: string, st: Text_Style, max_w: f32) -> []Text_Lin
 	h = (h ~ u64(len(text))) * 0xC2B2AE3D27D4EB4F
 	h = (h ~ u64(transmute(u32)max_w) ~ u64(transmute(u32)st.size) << 32) * 0xFF51AFD7ED558CCD
 	h ~= u64(st.weight) << 8 | u64(st.font) << 12 | u64(transmute(u32)ctx.scale) << 16
+	h = (h ~ u64(transmute(u32)st.zoom)) * 0x9E3779B97F4A7C15
 	if e, ok := &wrap_cache[h]; ok {
 		e.used = ctx.frame
 		return e.lines

@@ -379,27 +379,30 @@ cell_badge :: proc(s: string, color: Color) {
 // Diagnostics (F12)
 
 // The last frame's time and what it allocated, what it drew, and the lag
-// spikes of the last SLOW_WINDOW seconds: frames slower than SLOW_MS.
+// spikes of the last SLOW_WINDOW seconds: frames slower than SLOW_MS, and
+// refreshes missed while frames were wanted.
 @(private)
 draw_stats :: proc() {
 	pl, pc := set_layer(.Debug)
 	defer restore_layer(pl, pc)
 	a := ctx.frame_allocs
-	slow := 0
+	slow, missed := 0, 0
 	oldest := ctx.time
 	worst_ms: f32
 	for f in ctx.slow {
-		if f.ms == 0 || ctx.time - f.at > SLOW_WINDOW do continue
-		slow += 1
+		if f.ms == 0 && f.missed == 0 || ctx.time - f.at > SLOW_WINDOW do continue
+		if f.ms > 0 do slow += 1
+		missed += f.missed
 		worst_ms = max(worst_ms, f.ms)
 		oldest = min(oldest, f.at)
 	}
-	if slow > 0 do wake_after(oldest + SLOW_WINDOW - ctx.time + 0.01) // the count drops as they age
+	if slow + missed > 0 do wake_after(oldest + SLOW_WINDOW - ctx.time + 0.01) // the counts drop as they age
+	spikes := "no frames" if slow == 0 else fmt.tprintf("%d frame%s", slow, "" if slow == 1 else "s")
+	if slow > 0 && worst_ms > 0 do spikes = fmt.tprintf("%s (the worst %.1f ms)", spikes, worst_ms)
 	lines := [3]string{
 		fmt.tprintf("frame %.2f ms  ·  %d allocs, %s  ·  %d frees  ·  temp %s", ctx.frame_ms, a.allocs, bytes(a.bytes), a.frees, bytes(ctx.frame_temp)),
 		fmt.tprintf("%d prims  ·  %d glyphs  ·  %d widgets", R.count, len(F.glyphs), len(ctx.hits_prev)),
-		fmt.tprintf("no frames over %d ms in the last %d s", SLOW_MS, SLOW_WINDOW) if slow == 0 else
-		fmt.tprintf("%d%s frame%s over %d ms in the last %d s, the worst %.1f ms", slow, "+" if slow == len(ctx.slow) else "", "" if slow == 1 else "s", SLOW_MS, SLOW_WINDOW, worst_ms),
+		fmt.tprintf("%s over %d ms, %d refresh%s missed, in the last %d s", spikes, SLOW_MS, missed, "" if missed == 1 else "es", SLOW_WINDOW),
 	}
 	st := Text_Style{size = 11.5, weight = .Medium, font = .Mono}
 	w: f32
@@ -410,7 +413,7 @@ draw_stats :: proc() {
 	draw_box(r, {0x14, 0x15, 0x19, 235}, 7, 1, {255, 255, 255, 25})
 	for l, i in lines {
 		c := Color{0xB8, 0xF5, 0xC8, 255}
-		if i == 2 && slow > 0 do c = {0xFF, 0xC8, 0x6B, 255}
+		if i == 2 && slow + missed > 0 do c = {0xFF, 0xC8, 0x6B, 255}
 		draw_text_in({r.x + 10, r.y + 5 + LH * f32(i), w, LH}, l, st, c)
 	}
 }

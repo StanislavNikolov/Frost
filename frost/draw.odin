@@ -27,7 +27,7 @@ draw_box :: proc(r: Rect, fill: Color, radius: [4]f32 = 0, border: f32 = 0, bord
 	if r.h == 1 do y1 = y0 + 1
 	bw: f32
 	if border > 0 do bw = 1 if border <= 1 else math.round(border * s)
-	push_prim(Prim{
+	p := Prim{
 		kind = .Rect,
 		a = {x0, y0, x1, y1},
 		b = radius * s,
@@ -35,7 +35,14 @@ draw_box :: proc(r: Rect, fill: Color, radius: [4]f32 = 0, border: f32 = 0, bord
 		color2 = opacity_mul(f2),
 		bcolor = opacity_mul(border_color),
 		border = bw,
-	}, {x0 - 1, y0 - 1, x1 + 1, y1 + 1})
+	}
+	bounds := [4]f32{x0 - 1, y0 - 1, x1 + 1, y1 + 1}
+	if fill.a == 0 && f2.a == 0 { // only the border: its inside costs nothing
+		in_ := max(radius.x, radius.y, radius.z, radius.w) * s + bw + 1
+		push_hollow(p, bounds, {x0 + in_, y0 + in_, x1 - in_, y1 - in_})
+	} else {
+		push_prim(p, bounds)
+	}
 }
 
 draw_rect :: proc(r: Rect, color: Color, radius: f32 = 0) {
@@ -43,7 +50,8 @@ draw_rect :: proc(r: Rect, color: Color, radius: f32 = 0) {
 }
 
 // A soft drop shadow for a rounded rect. blur is the visual blur radius.
-draw_shadow :: proc(r: Rect, radius: f32, blur: f32, color: Color, offset: [2]f32 = {0, 0}, spread: f32 = 0) {
+// hole: where it need not be drawn, as something opaque covers it.
+draw_shadow :: proc(r: Rect, radius: f32, blur: f32, color: Color, offset: [2]f32 = {0, 0}, spread: f32 = 0, hole: Rect = {}) {
 	if color.a == 0 do return
 	s := ctx.scale
 	r := inset(offset_rect(r, offset), -spread)
@@ -51,30 +59,34 @@ draw_shadow :: proc(r: Rect, radius: f32, blur: f32, color: Color, offset: [2]f3
 	x1, y1 := (r.x + r.w) * s, (r.y + r.h) * s
 	sigma := max(blur * s * 0.5, 0.5)
 	pad := sigma * 3 + 1
-	push_prim(Prim{
+	p := Prim{
 		kind = .Shadow,
 		a = {x0, y0, x1, y1},
 		b = {min(radius * s, min(x1 - x0, y1 - y0) / 2), sigma, 0, 0},
 		color = opacity_mul(color),
-	}, {x0 - pad, y0 - pad, x1 + pad, y1 + pad})
+	}
+	h := [4]f32{math.ceil(hole.x * s), math.ceil(hole.y * s), math.floor((hole.x + hole.w) * s), math.floor((hole.y + hole.h) * s)}
+	push_hollow(p, {x0 - pad, y0 - pad, x1 + pad, y1 + pad}, h)
 }
 
 // The drop shadow of something floating above the page: 1 for a resting
 // card or control, 2 for menus and popovers, 3 for dialogs. Two layers, a
 // tight contact shadow and a wide ambient one, read as depth where a single
-// blur reads as a smudge.
+// blur reads as a smudge. Not drawn under the box itself, but for its
+// corners, unless it is fading: put something opaque on it.
 draw_elevation :: proc(r: Rect, radius: f32, level: int) {
+	hole := inset(r, radius + 1) if ctx.opacity >= 1 else {}
 	k: f32 = 2.4 if ctx.theme.dark else 1
 	sh :: proc(a, k: f32) -> Color { return {0, 0, 8, u8(min(a * k, 255))} }
 	switch level {
 	case 1:
-		draw_shadow(r, radius, 2, sh(15, k), {0, 1})
+		draw_shadow(r, radius, 2, sh(15, k), {0, 1}, hole = hole)
 	case 2:
-		draw_shadow(r, radius, 28, sh(30, k), {0, 10})
-		draw_shadow(r, radius, 5, sh(20, k), {0, 2})
+		draw_shadow(r, radius, 28, sh(30, k), {0, 10}, hole = hole)
+		draw_shadow(r, radius, 5, sh(20, k), {0, 2}, hole = hole)
 	case:
-		draw_shadow(r, radius, 64, sh(52, k), {0, 28})
-		draw_shadow(r, radius, 14, sh(24, k), {0, 6})
+		draw_shadow(r, radius, 64, sh(52, k), {0, 28}, hole = hole)
+		draw_shadow(r, radius, 14, sh(24, k), {0, 6}, hole = hole)
 	}
 }
 
