@@ -1168,7 +1168,10 @@ script_shot :: proc() {
 	w, h := i32(ctx.window.size.x), i32(ctx.window.size.y)
 	pixels := make([]u8, int(w * h * 4), context.temp_allocator)
 	gl.PixelStorei(gl.PACK_ALIGNMENT, 1)
-	gl.ReadBuffer(gl.BACK)
+	// The window's back buffer, or the framebuffer a headless window draws into.
+	fbo: i32
+	gl.GetIntegerv(gl.READ_FRAMEBUFFER_BINDING, &fbo)
+	gl.ReadBuffer(gl.BACK if fbo == 0 else gl.COLOR_ATTACHMENT0)
 	gl.ReadPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
 	// GL rows run bottom-up, image rows top-down.
 	row := int(w * 4)

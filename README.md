@@ -114,6 +114,13 @@ Steps: `wait N` (frames), `move x y`, `click`, `dclick`, `rclick`, `down`,
 `theme dark|light`, `size w h`, `shot path`, `quit`. Key names are glass's
 (`enter`, `escape`, `f12`, a letter); `left`, `right`, `up`, `down` also work.
 
+Add `GLASS_HEADLESS=1` to run the script with no window on screen and without
+taking focus (macOS). Screenshots still work, and several runs can go at once:
+
+```bash
+GLASS_HEADLESS=1 FROST_SCRIPT="wait 10; shot out.png; quit" bin/gallery
+```
+
 ## Known gaps
 
 - Windows, Linux and the web have not been run.
